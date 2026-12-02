@@ -69,6 +69,13 @@ html { -webkit-tap-highlight-color:transparent; -webkit-text-size-adjust:100%; }
 button, select, .card, .tab { touch-action:manipulation; }
 .card, button, .tabs, .sec { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 .card { transition:transform .1s; }
+/* 编辑模式：卡片直接拖，卡片上原来的按钮先停用，角上出现「加到首页 / 移出」 */
+.card.editing { touch-action:none; cursor:grab; border-style:dashed; }
+.card.editing button:not(.ebtn) { pointer-events:none; opacity:.35; }
+.ebtn { position:absolute; top:-10px; right:-10px; z-index:2; width:36px; height:36px; border-radius:50%; border:1px solid var(--line);
+  background:var(--card); color:var(--text); font-size:17px; cursor:pointer; touch-action:manipulation; }
+.ebtn.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+.tab.editbtn.on { background:var(--accent); border-color:var(--accent); color:#fff; }
 .card.dragging { transition:none; z-index:10; opacity:.92; box-shadow:0 10px 28px #0006; border-color:var(--accent); }
 .card:active:not(:has(button:active)) { transform:scale(.98); }
 .tab:active, .sw:active { transform:scale(.95); }
@@ -129,13 +136,21 @@ function renderTabs() {
   for (const t of tabs) {
     const b = document.createElement("button");
     b.className = "tab" + (t.id === TAB ? " on" : ""); b.textContent = t.name;
-    b.onclick = () => { TAB = t.id; renderTabs(); render(); refresh(); };
+    b.onclick = () => { TAB = t.id; EDIT = false; renderTabs(); render(); refresh(); };
     $("#tabs").append(b);
   }
-  // 设置放在标签行最后，右上角留给嵌入方（比如 hiyori）的关闭按钮
+  // 「编辑」和「设置」靠右，右上角留给嵌入方（比如 hiyori）的关闭按钮
+  const right = [];
+  if (TAB === "pinned" || TAB === "all") {
+    const e = document.createElement("button"); e.className = "tab editbtn" + (EDIT ? " on" : "");
+    e.textContent = EDIT ? "✓ 完成" : "✎ 编辑";
+    e.onclick = () => { EDIT = !EDIT; renderTabs(); render(); };
+    right.push(e);
+  }
   const g = document.createElement("button"); g.className = "tab"; g.textContent = "⚙ 设置"; g.onclick = openSettings;
-  g.style.marginLeft = "auto";  // 靠右
-  $("#tabs").append(g);
+  right.push(g);
+  right[0].style.marginLeft = "auto";
+  $("#tabs").append(...right);
 }
 
 function render() {
@@ -189,18 +204,26 @@ function sections(g, items) {
   });
 }
 
-// ---------- 首页、全部：长按卡片拖动排序（同一栏里换位置）----------
-// 长按 0.4 秒才开始拖，短按照常打开详情、手指一划照常滚动；挂屏页不能拖，免得被碰乱
-let DRAG = null, DRAG_END = 0;
+// ---------- 编辑模式（首页、全部）：拖动排序（同一栏里换位置）、快速加到首页 / 移出首页 ----------
+// 平时卡片照常点；点「✎ 编辑」后才能拖，卡片上的开关等按钮停用，免得一边排一边误开关。挂屏页没有编辑
+let EDIT = false, DRAG = null, DRAG_END = 0;
 function enableDrag(c) {
-  if (KIOSK || (TAB !== "pinned" && TAB !== "all")) return;
-  c.addEventListener("contextmenu", e => e.preventDefault());  // 触屏长按不弹菜单
+  if (!EDIT || KIOSK || (TAB !== "pinned" && TAB !== "all")) return;
+  c.classList.add("editing");
+  const k = c.dataset.k, name = c.querySelector(".name").textContent;
+  const b = document.createElement("button"); b.className = "ebtn";
+  if (TAB === "pinned") { b.textContent = "✕"; b.title = "移出首页"; }
+  else { b.textContent = isPinned(k) ? "★" : "☆"; b.title = isPinned(k) ? "移出首页" : "加到首页"; b.classList.toggle("on", isPinned(k)); }
+  b.onclick = e => { e.stopPropagation(); togglePin(k, name); };
+  c.append(b);
   c.addEventListener("pointerdown", e => {
-    if (e.button !== 0 || e.target.closest("button") || DRAG) return;
+    if (e.button !== 0 || e.target.closest(".ebtn") || DRAG) return;
     const sx = e.clientX, sy = e.clientY;
-    const stop = () => { clearTimeout(timer); for (const t of ["pointermove", "pointerup", "pointercancel"]) c.removeEventListener(t, watch); };
-    const watch = ev => { if (ev.type !== "pointermove" || Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) stop(); };
-    const timer = setTimeout(() => { stop(); startDrag(c, e.pointerId, sx, sy); }, 400);
+    const stop = () => { for (const t of ["pointermove", "pointerup", "pointercancel"]) c.removeEventListener(t, watch); };
+    const watch = ev => {
+      if (ev.type !== "pointermove") return stop();
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 4) { stop(); startDrag(c, e.pointerId, sx, sy); placeDrag(ev.clientX, ev.clientY); }
+    };
     for (const t of ["pointermove", "pointerup", "pointercancel"]) c.addEventListener(t, watch);
   });
 }
@@ -301,7 +324,7 @@ function card(d) {
     }
     c.append(w);
   }
-  c.onclick = () => openDetail(d);
+  c.onclick = () => { if (!EDIT) openDetail(d); };
   return c;
 }
 const SPECS = {};
@@ -489,7 +512,7 @@ async function openSettings() {
   const pins = SET.pinned.filter(pinName);
   const kiosk = document.createElement("p"); kiosk.className = "hint";
   kiosk.textContent = `挂屏地址：${location.origin}/home（只显示首页，没有房间标签和设置，适合平板常亮挂着）`;
-  const sortHint = Object.assign(document.createElement("p"), { className:"hint", textContent:"排序：在「首页」「全部」里长按卡片，拖到想要的位置" });
+  const sortHint = Object.assign(document.createElement("p"), { className:"hint", textContent:"排序：在「首页」「全部」点右上「✎ 编辑」，直接拖动卡片；编辑时卡片角上可以快速加到首页、移出首页" });
   body.append(section("首页", ...pins.map(k => row((k.startsWith("s:") ? "场景 · " : "") + pinName(k),
       smallBtn("移除", async () => { await saveSettings({ pinned: SET.pinned.filter(x => x !== k) }); render(); openSettings(); }))),
     ...(pins.length ? [] : [Object.assign(document.createElement("p"), { className:"hint", textContent:"还没有东西：在设备详情里点「加到首页」，或在场景卡片上点「☆」" })]),
