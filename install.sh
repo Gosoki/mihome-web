@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 DIR=$(pwd)
 NAME=mihome-web
 UNIT=/etc/systemd/system/$NAME.service
-PY=${PYTHON:-python3}
+PYVER=3.12   # 用 uv 装的独立 Python，不依赖系统 python / python3-venv
 
 NO_PULL=0; UNINSTALL=0; PURGE=0
 for a in "$@"; do
@@ -72,15 +72,22 @@ if [ "$NO_PULL" = 0 ] && [ -d .git ] && command -v git >/dev/null; then
   fi
   echo "已是最新（${NEW:0:7}）"
 fi
-command -v "$PY" >/dev/null || { echo "找不到 $PY，请先安装 Python 3.11 以上"; exit 1; }
-"$PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "需要 Python 3.11 以上（当前：$("$PY" -V 2>&1)）"; exit 1; }
-
-echo "[1/4] 准备 Python 虚拟环境"
-if [ ! -x .venv/bin/python ]; then
-  "$PY" -m venv .venv || { echo "创建 venv 失败。Debian / Ubuntu 请先运行：apt install python3-venv"; exit 1; }
+echo "[1/4] 准备 Python 虚拟环境（uv）"
+export PATH="$HOME/.local/bin:$PATH"
+if ! command -v uv >/dev/null; then
+  echo "安装 uv"
+  command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl ca-certificates; }
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  export PATH="$HOME/.local/bin:$PATH"
 fi
-.venv/bin/pip install -q --upgrade pip
-.venv/bin/pip install -q -r requirements.txt
+command -v uv >/dev/null || { echo "uv 安装失败，检查这台机器能否联网"; exit 1; }
+uv python install -q "$PYVER"
+# 只在没有 venv 或版本不对时重建：uv venv 会整个换掉目录，不能在运行中的服务脚下做
+if [ ! -x .venv/bin/python ] || ! .venv/bin/python -V 2>/dev/null | grep -q " $PYVER"; then
+  systemctl stop "$NAME" 2>/dev/null || true
+  uv venv -q --clear --python "$PYVER"
+fi
+uv pip install -q -r requirements.txt
 
 echo "[2/4] 准备配置"
 [ -f config.toml ] || cp config.example.toml config.toml
