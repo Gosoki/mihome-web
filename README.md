@@ -96,7 +96,7 @@ git clone https://github.com/Gosoki/mihome-web.git && cd mihome-web && sudo ./in
 |---|---|
 | `GET /home` | 挂屏页（同一个前端，只显示首页） |
 | `GET /api/home` | 家庭、房间、设备、场景；没登录时返回 `{"ready": false}` |
-| `GET /api/state` | 所有在线设备卡片上的值（主开关、温湿度、有人），2 秒缓存 |
+| `GET /api/state?dids=a,b` | 设备卡片上的值（主开关、温湿度、有人），不带 `dids` 就是全部在线设备；按设备缓存 2 秒。页面只请求当前标签显示的设备，挂屏只看首页时不会把整个家都拉一遍 |
 | `GET /api/spec/<did>` | 某台设备整理后的规格 |
 | `POST /api/get` | `{"items":[{"did","siid","piid"}]}` 读属性 |
 | `POST /api/set` | `{"did","siid","piid","value"}` 写属性，返回走的是本地还是云端、耗时 |

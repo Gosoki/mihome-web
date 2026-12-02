@@ -126,7 +126,7 @@ function renderTabs() {
   for (const t of tabs) {
     const b = document.createElement("button");
     b.className = "tab" + (t.id === TAB ? " on" : ""); b.textContent = t.name;
-    b.onclick = () => { TAB = t.id; renderTabs(); render(); };
+    b.onclick = () => { TAB = t.id; renderTabs(); render(); refresh(); };
     $("#tabs").append(b);
   }
 }
@@ -134,8 +134,7 @@ function renderTabs() {
 function render() {
   const g = $("#grid"); g.innerHTML = "";
   if (TAB === "pinned") {
-    const items = SET.pinned.map(k => k.startsWith("s:") ? sceneOf(k.slice(2)) : HOME.devices.find(d => d.did === k.slice(2)))
-      .filter(Boolean);
+    const items = pinnedItems();
     if (!items.length) g.innerHTML = KIOSK ? '<div class="empty">首页还是空的：先在完整页面（去掉地址里的 /home）把设备、场景加到首页</div>'
       : '<div class="empty">首页还是空的：在设备详情里点「加到首页」，或在场景卡片上点「☆」</div>';
     return sections(g, items);
@@ -145,11 +144,19 @@ function render() {
     for (const s of HOME.scenes) g.append(sceneCard(s));
     return;
   }
-  const devs = HOME.devices.filter(d => (TAB === "all" || d.room === TAB) && !SET.hidden.includes(d.did)
-      && !(SET.hide_offline && !d.online) && !(SET.hide_useless && d.useless))
-    .sort((a, b) => (b.online - a.online) || (!!b.card.power - !!a.card.power) || a.name.localeCompare(b.name, "zh"));
+  const devs = shownDevices();
   if (TAB === "all") return sections(g, devs);
   for (const d of devs) g.append(card(d));
+}
+const pinnedItems = () => SET.pinned.map(k => k.startsWith("s:") ? sceneOf(k.slice(2)) : HOME.devices.find(d => d.did === k.slice(2)))
+  .filter(Boolean);
+// 当前标签显示的设备（场景标签没有设备）
+function shownDevices() {
+  if (TAB === "scenes") return [];
+  if (TAB === "pinned") return pinnedItems().filter(it => it.did);
+  return HOME.devices.filter(d => (TAB === "all" || d.room === TAB) && !SET.hidden.includes(d.did)
+      && !(SET.hide_offline && !d.online) && !(SET.hide_useless && d.useless))
+    .sort((a, b) => (b.online - a.online) || (!!b.card.power - !!a.card.power) || a.name.localeCompare(b.name, "zh"));
 }
 // 全部、首页按类分栏：能开关的电器、传感器、其他设备、场景；每栏内保持原来的顺序
 function kindOf(it) {
@@ -299,7 +306,10 @@ function propRow(d, svc, p, v) {
 
 async function refresh() {
   if (!HOME || !HOME.ready) return;
-  try { STATE = await api("/api/state"); } catch { return; }
+  // 只读当前标签显示、而且卡片上有值的设备（挂屏只看首页时不用把整个家都拉一遍）
+  const dids = shownDevices().filter(d => d.online && (d.card.power || d.card.readings.length)).map(d => d.did);
+  if (!dids.length) return;
+  try { STATE = { ...STATE, ...await api("/api/state?dids=" + dids.join(",")) }; } catch { return; }
   if (TAB !== "scenes") render();
 }
 async function saveSettings(patch) {

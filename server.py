@@ -11,6 +11,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 from mijiaAPI import mijiaAPI
@@ -84,7 +85,7 @@ class Hub:
         self.local_bad = {}   # did → 失败时间
         self.legacy = set()   # 只认老 miio 指令的设备
         self.loaded_at = 0
-        self.state_cache = (0, {})
+        self.state_cache = {}  # did → (读取时间, {"did/siid/piid": 值})
         self.try_refresh()
 
     # ---------- 设备列表 ----------
@@ -187,7 +188,7 @@ class Hub:
         self.settings_path.parent.mkdir(exist_ok=True)
         self.settings_path.write_text(json.dumps(self.settings, ensure_ascii=False, indent=1), encoding="utf-8")
         if self.settings["home"] != old_home:
-            self.state_cache = (0, {})
+            self.state_cache = {}
             self.try_refresh()
         return self.public_settings()
 
@@ -282,26 +283,35 @@ class Hub:
                     out[f"{r['did']}/{r['siid']}/{r['piid']}"] = r["value"]
         return out
 
-    def state(self):
-        """所有设备卡片上的值，2 秒内重复请求直接用缓存。"""
-        t, cached = self.state_cache
-        if time.time() - t < 2 or self.home is None:
-            return cached
+    def state(self, dids=None):
+        """设备卡片上的值。dids 为空就是全部设备；只读页面当前显示的那些，挂屏只看首页时不用把整个家都拉一遍。
+        按设备缓存 2 秒，几个页面同时开着时共用。"""
+        if self.home is None:
+            return {}
         if time.time() - self.loaded_at > self.cfg.get("refresh_min", 10) * 60:
             try:
                 self.refresh()
             except Exception as e:
                 log("刷新设备列表失败", e)
-        items = []
-        for d in self.devices.values():
-            if not d["online"]:
+        now, out, items, stale = time.time(), {}, [], []
+        for did in (dids if dids is not None else list(self.devices)):
+            d = self.devices.get(did)
+            if not d or not d["online"]:
                 continue
+            t, vals = self.state_cache.get(did, (0, {}))
+            if now - t < 2:
+                out |= vals
+                continue
+            stale.append(did)
             c = d["card"]
             for sp in ([c["power"]] if c["power"] else []) + c["readings"]:
-                items.append((d["did"], *sp))
-        vals = self.get_props(items)
-        self.state_cache = (time.time(), vals)
-        return vals
+                items.append((did, *sp))
+        vals = self.get_props(items) if items else {}
+        for did in stale:
+            mine = {k: v for k, v in vals.items() if k.startswith(did + "/")}
+            self.state_cache[did] = (now, mine)
+            out |= mine
+        return out
 
     def set_prop(self, did, siid, piid, value):
         t = time.time()
@@ -313,13 +323,13 @@ class Hub:
                         raise miio.MiioError("set_power 没回 ok")
                 else:
                     self.local[did].set_property(siid, piid, value)
-                self.state_cache = (0, {})
+                self.state_cache.pop(did, None)
                 return {"ok": True, "via": "本地", "ms": round((time.time() - t) * 1000)}
             except miio.MiioError as e:
                 self.local_bad[did] = time.time()
                 log("本地写失败，改走云", self.devices.get(did, {}).get("name"), e)
         r = self.cloud(self.api.set_devices_prop, {"did": did, "siid": siid, "piid": piid, "value": value})
-        self.state_cache = (0, {})
+        self.state_cache.pop(did, None)
         ok = isinstance(r, dict) and r.get("code", 0) in (0, 1)
         return {"ok": ok, "via": "云端", "ms": round((time.time() - t) * 1000), "detail": None if ok else r}
 
@@ -370,8 +380,9 @@ def make_handler(hub):
                                         "devices": hub.public_devices(), "scenes": hub.scenes})
             if path == "/api/settings":
                 return self._send(200, hub.public_settings())
-            if path == "/api/state":
-                return self._send(200, hub.state())
+            if path == "/api/state":  # ?dids=a,b,c 只读这几台；不带就是全部
+                q = parse_qs(urlsplit(self.path).query).get("dids")
+                return self._send(200, hub.state(q[0].split(",") if q else None))
             if path.startswith("/api/spec/"):
                 d = hub.devices.get(path.rsplit("/", 1)[1])
                 return self._send(200, d["spec"]) if d and d["spec"] else self._send(404, {"error": "无规格"})
