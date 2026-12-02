@@ -28,6 +28,7 @@ POWER_SERVICES = {"light", "switch", "outlet", "fan", "air-purifier", "heater", 
 LOCAL_BACKOFF = 120  # 本地直连（重试后仍）失败，这台设备多少秒内直接走云
 STATE_TTL_LOCAL = 2   # 卡片状态缓存：本地读的设备
 STATE_TTL_CLOUD = 30  # 走云的设备（蓝牙、红外等）：云上的值本来就是设备上报时才变，读勤了也不会更新，少打小米云
+ICON_TYPES = {".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon"}  # data/ 里自定义图标的类型
 DEFAULT_SETTINGS = {
     "home": "",                  # 空 = 用 config.toml 里的，再没有就用第一个家庭
     "hide_offline": False,
@@ -389,7 +390,11 @@ def make_handler(hub):
             path = self.path.split("?")[0]
             if path in ("/", "/index.html", "/home"):  # /home：挂屏用，只显示首页
                 return self._send(200, (static / "index.html").read_bytes(), "text/html; charset=utf-8")
-            if path in ("/favicon.ico", "/favicon.svg"):  # 图标是 SVG；/favicon.ico 也给它，别的页面（比如 hiyori）按惯例来取
+            if path in ("/favicon.ico", "/favicon.svg"):  # /favicon.ico 也给，别的页面（比如 hiyori）按惯例来取
+                # data/favicon.png|svg|ico（git 忽略）可换成本机自己的图标，没有就用仓库自带的 SVG
+                for f in (HERE / "data" / n for n in ("favicon.png", "favicon.svg", "favicon.ico")):
+                    if f.is_file():
+                        return self._send(200, f.read_bytes(), ICON_TYPES[f.suffix])
                 return self._send(200, (static / "favicon.svg").read_bytes(), "image/svg+xml")
             if path == "/api/home":
                 if hub.home is None:
