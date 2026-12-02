@@ -69,19 +69,18 @@ button, select, .card, .tab { touch-action:manipulation; }
 .card { transition:transform .1s; }
 .card:active:not(:has(button:active)) { transform:scale(.98); }
 .tab:active, .sw:active { transform:scale(.95); }
-/* 手指操作的设备：小按钮、开关、下拉框、滑块加大 */
-@media (pointer:coarse) {
-  .btn { min-height:44px; padding:10px 16px; font-size:16px; }
-  .row { min-height:56px; }
-  .row select { min-height:40px; padding:6px 8px; font-size:16px; }
-  .sw { width:56px; height:32px; border-radius:16px; }
-  .sw::after { width:26px; height:26px; } .sw.on::after { left:27px; }
-  .row input[type=range] { -webkit-appearance:none; appearance:none; height:40px; background:transparent; }
-  .row input[type=range]::-webkit-slider-runnable-track { height:6px; border-radius:3px; background:var(--line); }
-  .row input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:28px; height:28px; margin-top:-11px; border-radius:50%; background:var(--accent); }
-  .row input[type=range]::-moz-range-track { height:6px; border-radius:3px; background:var(--line); }
-  .row input[type=range]::-moz-range-thumb { width:28px; height:28px; border:none; border-radius:50%; background:var(--accent); }
-}
+/* 按手指操作的尺寸来：平板浏览器常把自己报成鼠标设备，所以不按 pointer:coarse 区分，一律加大 */
+html, dialog { scrollbar-color:var(--line) transparent; }
+.btn { min-height:44px; padding:10px 16px; font-size:16px; }
+.row { min-height:56px; }
+.row select { min-height:40px; padding:6px 8px; font-size:16px; }
+.sw { width:56px; height:32px; border-radius:16px; }
+.sw::after { width:26px; height:26px; } .sw.on::after { left:27px; }
+.row input[type=range] { -webkit-appearance:none; appearance:none; height:40px; background:transparent; }
+.row input[type=range]::-webkit-slider-runnable-track { height:6px; border-radius:3px; background:linear-gradient(90deg,var(--accent) var(--p,0%),var(--line) 0); }
+.row input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:28px; height:28px; margin-top:-11px; border-radius:50%; background:var(--accent); }
+.row input[type=range]::-moz-range-track { height:6px; border-radius:3px; background:linear-gradient(90deg,var(--accent) var(--p,0%),var(--line) 0); }
+.row input[type=range]::-moz-range-thumb { width:28px; height:28px; border:none; border-radius:50%; background:var(--accent); }
 </style>
 </head>
 <body>
@@ -289,7 +288,9 @@ function propRow(d, svc, p, v) {
   } else if (p.range && p.format !== "string") {
     const [min, max, step] = p.range, inp = document.createElement("input");
     Object.assign(inp, { type:"range", min, max, step:step || 1, value:v ?? min });
-    inp.oninput = () => val.textContent = fmt(p, Number(inp.value));
+    const fill = () => inp.style.setProperty("--p", (inp.value - min) / ((max - min) || 1) * 100 + "%");  // 已拉过的一段填色
+    fill();
+    inp.oninput = () => { val.textContent = fmt(p, Number(inp.value)); fill(); };
     inp.onchange = () => set(Number(inp.value));
     row.append(inp, val);
   } else row.append(val);
@@ -450,6 +451,10 @@ $("#gear").onclick = openSettings;
 if (KIOSK) { $("#gear").style.display = $("#tabs").style.display = "none"; }
 $("#dclose").onclick = () => $("#dlg").close();
 $("#dlg").addEventListener("close", () => OPEN = null);
+// 点弹窗外的空白处关闭（按下和松开都在空白处才算，拖滑块拖出去不会误关）
+let downOnBackdrop = false;
+$("#dlg").addEventListener("pointerdown", e => downOnBackdrop = e.target === $("#dlg"));
+$("#dlg").addEventListener("click", e => { if (downOnBackdrop && e.target === $("#dlg")) $("#dlg").close(); });
 document.addEventListener("touchstart", () => {}, { passive:true });  // 让 iOS 上 :active 按下效果生效
 document.addEventListener("click", e => {  // 安卓上按开关、按钮时轻震一下
   if (e.target.closest(".pwr, .card .btn, .sw") && navigator.vibrate) navigator.vibrate(10);
