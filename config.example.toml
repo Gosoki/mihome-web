@@ -5,4 +5,4 @@ bind = "0.0.0.0"
 port = 12347
 cloud_timeout = 5              # 小米云请求超时（秒）
 local_timeout = 1.0            # 局域网直连超时（秒），超时后这台设备 10 分钟内改走云
-refresh_min = 10               # 多久重新拉一次设备列表（分钟）
+refresh_min = 30               # 多久重新拉一次设备列表（分钟）

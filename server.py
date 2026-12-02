@@ -25,7 +25,9 @@ CARD_READINGS = ("temperature", "relative-humidity", "occupancy-status")
 # 摄像机的开关是休眠（停监控、停录像），不放卡片上一键关，要在详情里操作
 POWER_SERVICES = {"light", "switch", "outlet", "fan", "air-purifier", "heater", "air-conditioner",
                   "humidifier", "dehumidifier", "television"}
-LOCAL_BACKOFF = 600  # 本地直连失败后，这台设备多少秒内直接走云
+LOCAL_BACKOFF = 120  # 本地直连（重试后仍）失败，这台设备多少秒内直接走云
+STATE_TTL_LOCAL = 2   # 卡片状态缓存：本地读的设备
+STATE_TTL_CLOUD = 30  # 走云的设备（蓝牙、红外等）：云上的值本来就是设备上报时才变，读勤了也不会更新，少打小米云
 DEFAULT_SETTINGS = {
     "home": "",                  # 空 = 用 config.toml 里的，再没有就用第一个家庭
     "hide_offline": False,
@@ -84,6 +86,7 @@ class Hub:
         self.local = {}       # did → miio.Device
         self.local_bad = {}   # did → 失败时间
         self.legacy = set()   # 只认老 miio 指令的设备
+        self.miot_ok = set()  # 本地回过 MIoT 指令的设备，之后超时也不会被当成老设备
         self.loaded_at = 0
         self.state_cache = {}  # did → (读取时间, {"did/siid/piid": 值})
         self.try_refresh()
@@ -247,15 +250,24 @@ class Hub:
         def read_local(did, sp):
             """返回 (did, {(siid, piid): 值}, 没读到要交给云的 [(siid, piid)])"""
             dev = self.local[did]
-            try:
+
+            def once():
                 if did in self.legacy:  # 老协议只本地读主开关
                     pw = tuple(self.devices[did]["card"]["power"] or ())
                     got = {pw: dev.send("get_prop", ["power"])[0] == "on"} if pw in sp else {}
                     return did, got, [x for x in sp if x not in got]
                 res = dev.get_properties(sp)
+                self.miot_ok.add(did)
                 return did, {(r["siid"], r["piid"]): r.get("value") for r in res if r.get("code", 0) == 0}, []
+
+            try:
+                try:
+                    return once()
+                except miio.MiioTimeout:  # Wi-Fi 上偶尔丢一个 UDP 包：读是幂等的，重试一次再说
+                    return once()
             except miio.MiioError as e:
-                if did not in self.legacy and self.try_legacy(did):
+                # 连着两次没回才可能是不认 MIoT 的老设备；回过 MIoT 的就只是这会儿连不上
+                if did not in self.legacy and did not in self.miot_ok and isinstance(e, miio.MiioTimeout)                         and self.try_legacy(did):
                     return read_local(did, sp)
                 self.local_bad[did] = time.time()
                 log("本地读失败，改走云", self.devices.get(did, {}).get("name"), e)
@@ -285,10 +297,10 @@ class Hub:
 
     def state(self, dids=None):
         """设备卡片上的值。dids 为空就是全部设备；只读页面当前显示的那些，挂屏只看首页时不用把整个家都拉一遍。
-        按设备缓存 2 秒，几个页面同时开着时共用。"""
+        按设备缓存（本地 2 秒、走云 30 秒），几个页面同时开着时共用。"""
         if self.home is None:
             return {}
-        if time.time() - self.loaded_at > self.cfg.get("refresh_min", 10) * 60:
+        if time.time() - self.loaded_at > self.cfg.get("refresh_min", 30) * 60:
             try:
                 self.refresh()
             except Exception as e:
@@ -298,8 +310,8 @@ class Hub:
             d = self.devices.get(did)
             if not d or not d["online"]:
                 continue
-            t, vals = self.state_cache.get(did, (0, {}))
-            if now - t < 2:
+            t, vals, ttl = self.state_cache.get(did, (0, {}, 0))
+            if now - t < ttl:
                 out |= vals
                 continue
             stale.append(did)
@@ -309,7 +321,8 @@ class Hub:
         vals = self.get_props(items) if items else {}
         for did in stale:
             mine = {k: v for k, v in vals.items() if k.startswith(did + "/")}
-            self.state_cache[did] = (now, mine)
+            ttl = STATE_TTL_LOCAL if self.local_ok(did) else STATE_TTL_CLOUD
+            self.state_cache[did] = (now, mine, ttl)
             out |= mine
         return out
 

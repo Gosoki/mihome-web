@@ -14,6 +14,10 @@ class MiioError(Exception):
     pass
 
 
+class MiioTimeout(MiioError):
+    """设备没回话（Wi-Fi 上偶尔丢包，或者是不认这条指令的老设备）"""
+
+
 class Device:
     def __init__(self, ip, token_hex, timeout=1.0):
         self.ip = ip
@@ -61,8 +65,11 @@ class Device:
                     msg = json.loads(self._crypt(r[32:], False).rstrip(b"\x00"))
                     if msg.get("id") == self.msg_id:
                         break
-            except (OSError, ValueError) as e:
+            except TimeoutError as e:
                 self.did = None  # 下次重新握手
+                raise MiioTimeout(f"{self.ip}: timed out") from e
+            except (OSError, ValueError) as e:
+                self.did = None
                 raise MiioError(f"{self.ip}: {e}") from e
             finally:
                 s.close()
