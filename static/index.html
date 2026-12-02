@@ -508,15 +508,10 @@ async function openSettings() {
       v => saveSettings({ refresh_sec: Number(v) }).then(startTimer)))));
 
   const byId = Object.fromEntries(((HOME && HOME.devices) || []).map(d => [d.did, d]));
-  const pinName = k => k.startsWith("s:") ? (HOME && HOME.ready && sceneOf(k.slice(2)) || {}).name : (byId[k.slice(2)] || {}).name;
-  const pins = SET.pinned.filter(pinName);
+  // 首页的增删、排序都在页面上的「✎ 编辑」里做，这里只留挂屏地址和恢复默认排序
   const kiosk = document.createElement("p"); kiosk.className = "hint";
   kiosk.textContent = `挂屏地址：${location.origin}/home（只显示首页，没有房间标签和设置，适合平板常亮挂着）`;
-  const sortHint = Object.assign(document.createElement("p"), { className:"hint", textContent:"排序：在「首页」「全部」点右上「✎ 编辑」，直接拖动卡片；编辑时卡片角上可以快速加到首页、移出首页" });
-  body.append(section("首页", ...pins.map(k => row((k.startsWith("s:") ? "场景 · " : "") + pinName(k),
-      smallBtn("移除", async () => { await saveSettings({ pinned: SET.pinned.filter(x => x !== k) }); render(); openSettings(); }))),
-    ...(pins.length ? [] : [Object.assign(document.createElement("p"), { className:"hint", textContent:"还没有东西：在设备详情里点「加到首页」，或在场景卡片上点「☆」" })]),
-    sortHint, kiosk));
+  body.append(section("首页", kiosk));
   if (SET.order.length) body.append(section("排序", row("「全部」里拖过的顺序",
     smallBtn("恢复默认", async () => { await saveSettings({ order: [] }); render(); openSettings(); }))));
   const hidden = SET.hidden.filter(id => byId[id]);
