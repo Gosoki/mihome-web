@@ -115,6 +115,7 @@ git clone https://github.com/Gosoki/mihome-web.git && cd mihome-web && sudo ./in
 | `miio.py` | 最小 miio 局域网客户端（UDP 54321） |
 | `spec.py` | 取设备规格，整理成控件要用的结构 |
 | `static/index.html` | 前端页面（单文件，不用构建） |
+| `static/favicon.svg` | 网站图标（`/favicon.ico` 也返回它） |
 | `login.py` | 命令行扫码登录（网页登录不方便时用） |
 | `config.example.toml` | 配置模板 |
 

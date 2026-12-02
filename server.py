@@ -389,6 +389,8 @@ def make_handler(hub):
             path = self.path.split("?")[0]
             if path in ("/", "/index.html", "/home"):  # /home：挂屏用，只显示首页
                 return self._send(200, (static / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if path in ("/favicon.ico", "/favicon.svg"):  # 图标是 SVG；/favicon.ico 也给它，别的页面（比如 hiyori）按惯例来取
+                return self._send(200, (static / "favicon.svg").read_bytes(), "image/svg+xml")
             if path == "/api/home":
                 if hub.home is None:
                     return self._send(200, {"ready": False, "error": hub.error})
