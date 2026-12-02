@@ -146,7 +146,7 @@ class Hub:
     @staticmethod
     def card_of(sp):
         """卡片上要显示的属性：主开关 + 温湿度/有人。"""
-        card = {"power": None, "readings": [], "onoff": None}
+        card = {"power": None, "readings": [], "onoff": None, "occupancy": False}  # occupancy：人体传感器
         if not sp:
             return card
         for s in sp["services"]:
@@ -155,6 +155,7 @@ class Hub:
                     card["power"] = [s["siid"], p["piid"]]
                 if p["key"] in CARD_READINGS and p["r"] and len(card["readings"]) < 2:
                     card["readings"].append([s["siid"], p["piid"]])
+                    card["occupancy"] |= p["key"] == "occupancy-status"
             if card["onoff"] is None:  # 红外设备只有「开」「关」动作
                 acts = {a["key"]: a["aiid"] for a in s["actions"] if not a["in"]}
                 if "turn-on" in acts and "turn-off" in acts:

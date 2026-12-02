@@ -163,14 +163,15 @@ function shownDevices() {
       && !(SET.hide_offline && !d.online) && !(SET.hide_useless && d.useless))
     .sort((a, b) => (b.online - a.online) || (!!b.card.power - !!a.card.power) || a.name.localeCompare(b.name, "zh"));
 }
-// 全部、首页按类分栏：能开关的电器、传感器、其他设备、场景；每栏内保持原来的顺序
+// 全部、首页按类分栏：能开关的电器、温湿度、人体传感器、其他设备、场景；每栏内保持原来的顺序
 function kindOf(it) {
-  if (!it.did) return 3;
+  if (!it.did) return 4;
   if (it.card.power || it.card.onoff) return 0;
-  return it.card.readings.length ? 1 : 2;
+  if (!it.card.readings.length) return 3;
+  return it.card.occupancy ? 2 : 1;
 }
 function sections(g, items) {
-  ["电器", "传感器", "其他设备", "场景"].forEach((title, k) => {
+  ["电器", "温湿度", "人体传感器", "其他设备", "场景"].forEach((title, k) => {
     const list = items.filter(it => kindOf(it) === k);
     if (!list.length) return;
     const h = document.createElement("div"); h.className = "sec"; h.textContent = `${title} · ${list.length}`;
