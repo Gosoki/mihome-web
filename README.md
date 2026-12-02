@@ -31,12 +31,13 @@ sudo ./install.sh
 
 | 操作 | 命令 |
 |---|---|
-| 更新 | `git pull && sudo ./install.sh` |
+| 更新 | `sudo ./install.sh`（自动 `git pull`） |
+| 用本地代码重装、不拉更新 | `sudo ./install.sh --no-pull` |
 | 看日志 | `journalctl -u mihome-web -f` |
 | 卸载（保留登录凭据和设置） | `sudo ./uninstall.sh` |
 | 卸载并删除凭据、设置、虚拟环境 | `sudo ./uninstall.sh --purge` |
 
-`install.sh` 做的事：在项目目录里建 `.venv` 并装依赖 → 没有 `config.toml` 就从模板复制一份 → 按项目实际路径生成 `/etc/systemd/system/mihome-web.service` → 启动并检查服务。重复运行就是更新。
+`install.sh` 做的事：`git pull --ff-only` 拉最新代码（以仓库主人的身份执行，不会在 `.git` 里留下 root 的文件；代码有更新就换新版脚本接着跑；本地改过代码或和远端分叉时停下来提示）→ 在项目目录里建 `.venv` 并装依赖 → 没有 `config.toml` 就从模板复制一份 → 按项目实际路径生成 `/etc/systemd/system/mihome-web.service` → 启动并检查服务。重复运行就是更新。
 
 ### 不用 systemd（Windows、macOS 或临时试用）
 ```bash
