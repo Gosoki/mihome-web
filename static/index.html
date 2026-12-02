@@ -69,6 +69,7 @@ dialog::backdrop { background:#0007; }
 <script>
 const $ = s => document.querySelector(s);
 let HOME = null, STATE = {}, SET = null, TAB = "all", OPEN = null, TIMER = null;
+const KIOSK = location.pathname === "/home";   // 挂屏模式：只显示首页，没有房间标签和设置
 
 async function api(path, body) {
   const r = await fetch(path, body ? { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) } : { cache:"no-store" });
@@ -95,7 +96,7 @@ function fmt(p, v) {
 }
 
 function renderTabs() {
-  const tabs = [{ id:"all", name:"全部" }, ...HOME.rooms.filter(r => HOME.devices.some(d => d.room === r.id)), { id:"scenes", name:"场景" }];
+  const tabs = [{ id:"pinned", name:"首页" }, { id:"all", name:"全部" }, ...HOME.rooms.filter(r => HOME.devices.some(d => d.room === r.id)), { id:"scenes", name:"场景" }];
   $("#tabs").innerHTML = "";
   for (const t of tabs) {
     const b = document.createElement("button");
@@ -107,21 +108,45 @@ function renderTabs() {
 
 function render() {
   const g = $("#grid"); g.innerHTML = "";
+  if (TAB === "pinned") {
+    const items = SET.pinned.map(k => k.startsWith("s:") ? sceneOf(k.slice(2)) : HOME.devices.find(d => d.did === k.slice(2)))
+      .filter(Boolean);
+    if (!items.length) g.innerHTML = KIOSK ? '<div class="empty">首页还是空的：先在完整页面（去掉地址里的 /home）把设备、场景加到首页</div>'
+      : '<div class="empty">首页还是空的：在设备详情里点「加到首页」，或在场景卡片上点「☆」</div>';
+    for (const it of items) g.append(it.did ? card(it) : sceneCard(it));
+    return;
+  }
   if (TAB === "scenes") {
     if (!HOME.scenes.length) g.innerHTML = '<div class="empty">米家 App 里还没有手动场景</div>';
-    for (const s of HOME.scenes) {
-      const c = document.createElement("div"); c.className = "card scene";
-      c.innerHTML = `<div class="name"></div><button class="btn">执行</button>`;
-      c.querySelector(".name").textContent = s.name;
-      c.querySelector("button").onclick = async e => { e.stopPropagation(); report(await api("/api/scene", { id:s.id }), s.name); };
-      g.append(c);
-    }
+    for (const s of HOME.scenes) g.append(sceneCard(s));
     return;
   }
   const devs = HOME.devices.filter(d => (TAB === "all" || d.room === TAB) && !SET.hidden.includes(d.did)
       && !(SET.hide_offline && !d.online) && !(SET.hide_useless && d.useless))
     .sort((a, b) => (b.online - a.online) || (!!b.card.power - !!a.card.power) || a.name.localeCompare(b.name, "zh"));
   for (const d of devs) g.append(card(d));
+}
+
+const sceneOf = id => HOME.scenes.find(s => String(s.id) === id);
+const isPinned = k => SET.pinned.includes(k);
+async function togglePin(k, name) {
+  const on = isPinned(k);
+  await saveSettings({ pinned: on ? SET.pinned.filter(x => x !== k) : [...SET.pinned, k] });
+  toast(on ? `已把「${name}」移出首页` : `已把「${name}」加到首页`);
+  render();
+}
+function sceneCard(s) {
+  const c = document.createElement("div"); c.className = "card scene";
+  c.innerHTML = `<div class="name"></div><div class="ir"><button class="btn">执行</button></div>`;
+  c.querySelector(".name").textContent = s.name;
+  c.querySelector("button").onclick = async e => { e.stopPropagation(); report(await api("/api/scene", { id:s.id }), s.name); };
+  if (!KIOSK) {
+    const k = "s:" + s.id, star = document.createElement("button");
+    star.className = "btn"; star.textContent = isPinned(k) ? "★" : "☆"; star.title = isPinned(k) ? "移出首页" : "加到首页";
+    star.onclick = e => { e.stopPropagation(); togglePin(k, s.name); };
+    c.querySelector(".ir").append(star);
+  }
+  return c;
 }
 
 function card(d) {
@@ -132,7 +157,7 @@ function card(d) {
   c.innerHTML = `<div class="name"></div><div class="sub"></div>`;
   c.querySelector(".name").textContent = d.name;
   const sub = c.querySelector(".sub");
-  sub.textContent = [TAB === "all" ? roomName(d.room) : "", !d.online ? "离线" : "", ...readings.map((v, i) => fmtReading(d, i, v))].filter(Boolean).join(" · ");
+  sub.textContent = [TAB === "all" || TAB === "pinned" ? roomName(d.room) : "", !d.online ? "离线" : "", ...readings.map((v, i) => fmtReading(d, i, v))].filter(Boolean).join(" · ");
   if (d.local) sub.insertAdjacentHTML("beforeend", '<span class="badge">本地</span>');
   if (d.card.power && d.online) {
     const b = document.createElement("button"); b.className = "pwr" + (on ? " on" : ""); b.textContent = "⏻";
@@ -169,8 +194,11 @@ function findProp(s, sp) {
 async function openDetail(d) {
   OPEN = d; $("#dtitle").textContent = d.name; const body = $("#dbody");
   const tools = $("#dtools"); tools.innerHTML = "";
-  for (const [label, fn] of [["改名", () => renameDev(d)], ["隐藏", () => hideDev(d)]]) {
-    const b = document.createElement("button"); b.className = "btn"; b.textContent = label; b.onclick = fn; tools.append(b);
+  const pk = "d:" + d.did;
+  const tool = KIOSK ? [] : [[isPinned(pk) ? "移出首页" : "加到首页", b => togglePin(pk, d.name).then(() => b.textContent = isPinned(pk) ? "移出首页" : "加到首页")],
+                             ["改名", () => renameDev(d)], ["隐藏", () => hideDev(d)]];
+  for (const [label, fn] of tool) {
+    const b = document.createElement("button"); b.className = "btn"; b.textContent = label; b.onclick = () => fn(b); tools.append(b);
   }
   body.innerHTML = '<div class="empty">读取中…</div>'; $("#dlg").showModal();
   const r = await fetch(`/api/spec/${d.did}`); if (!r.ok) { body.innerHTML = '<div class="empty">这台设备没有公开规格，只能在米家 App 里控制</div>'; return; }
@@ -318,12 +346,26 @@ async function openSettings() {
   body.append(section("显示",
     row("隐藏离线设备", switchEl(SET.hide_offline, v => saveSettings({ hide_offline: v }).then(render))),
     row("隐藏没有可用功能的设备（无线开关、打印机等）", switchEl(SET.hide_useless, v => saveSettings({ hide_useless: v }).then(render))),
-    row("打开页面时显示", selectEl([["all", "全部"], ...rooms.map(r => [r.id, r.name]), ["scenes", "场景"]], SET.default_tab,
+    row("打开页面时显示", selectEl([["pinned", "首页"], ["all", "全部"], ...rooms.map(r => [r.id, r.name]), ["scenes", "场景"]], SET.default_tab,
       v => saveSettings({ default_tab: v }))),
     row("自动刷新间隔", selectEl([[3, "3 秒"], [5, "5 秒"], [10, "10 秒"], [30, "30 秒"], [60, "1 分钟"]], SET.refresh_sec,
       v => saveSettings({ refresh_sec: Number(v) }).then(startTimer)))));
 
   const byId = Object.fromEntries(((HOME && HOME.devices) || []).map(d => [d.did, d]));
+  const pinName = k => k.startsWith("s:") ? (HOME && HOME.ready && sceneOf(k.slice(2)) || {}).name : (byId[k.slice(2)] || {}).name;
+  const pins = SET.pinned.filter(pinName);
+  const move = async (i, j) => {
+    const a = [...pins]; [a[i], a[j]] = [a[j], a[i]];
+    await saveSettings({ pinned: a }); render(); openSettings();
+  };
+  const kiosk = document.createElement("p"); kiosk.className = "hint";
+  kiosk.textContent = `挂屏地址：${location.origin}/home（只显示首页，没有房间标签和设置，适合平板常亮挂着）`;
+  body.append(section("首页", ...pins.map((k, i) => {
+    const r = row((k.startsWith("s:") ? "场景 · " : "") + pinName(k), smallBtn("↑", () => i && move(i, i - 1)));
+    r.append(smallBtn("↓", () => i < pins.length - 1 && move(i, i + 1)),
+      smallBtn("移除", async () => { await saveSettings({ pinned: SET.pinned.filter(x => x !== k) }); render(); openSettings(); }));
+    return r;
+  }), ...(pins.length ? [] : [Object.assign(document.createElement("p"), { className:"hint", textContent:"还没有东西：在设备详情里点「加到首页」，或在场景卡片上点「☆」" })]), kiosk));
   const hidden = SET.hidden.filter(id => byId[id]);
   if (hidden.length) body.append(section("已隐藏的设备", ...hidden.map(id => row(byId[id].name, smallBtn("恢复", async () => {
     await saveSettings({ hidden: SET.hidden.filter(x => x !== id) }); render(); openSettings();
@@ -352,8 +394,8 @@ async function init() {
     return showLogin($("#grid"), HOME.error);
   }
   $("#meta").textContent = `${HOME.home} · ${HOME.devices.length} 台设备`;
-  TAB = SET.default_tab;
-  if (TAB !== "all" && TAB !== "scenes" && !HOME.rooms.some(r => r.id === TAB)) TAB = "all";
+  TAB = KIOSK ? "pinned" : SET.default_tab;
+  if (!["pinned", "all", "scenes"].includes(TAB) && !HOME.rooms.some(r => r.id === TAB)) TAB = "all";
   renderTabs(); render(); await refresh();
   // 预取卡片读数的规格（温湿度、有人），用来显示单位和中文
   for (const d of HOME.devices.filter(d => d.card.readings.length && d.has_spec)) {
@@ -361,6 +403,7 @@ async function init() {
   }
 }
 $("#gear").onclick = openSettings;
+if (KIOSK) { $("#gear").style.display = $("#tabs").style.display = "none"; }
 $("#dclose").onclick = () => $("#dlg").close();
 $("#dlg").addEventListener("close", () => OPEN = null);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
