@@ -1,6 +1,6 @@
 # 复制成 config.toml 再改。改完重启服务：systemctl restart mihome-web
-home = ""                      # 米家 App 里的家庭名；账号下只有一个家庭时可以不填
-auth = "auth/auth.json"        # mijiaAPI 登录凭据（login.py 扫码生成），不进 git
+home = ""                      # 默认家庭名；不填就用第一个，网页设置里选过的优先
+auth = "auth/auth.json"        # 米家登录凭据（网页上扫码或 login.py 生成），不进 git
 bind = "0.0.0.0"
 port = 12347
 cloud_timeout = 5              # 小米云请求超时（秒）

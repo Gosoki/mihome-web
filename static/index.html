@@ -47,19 +47,28 @@ dialog::backdrop { background:#0007; }
 #toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:#222d; color:#fff; padding:8px 14px; border-radius:10px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; }
 #toast.show { opacity:1; } #toast.err { background:var(--warn); }
 .empty { color:var(--sub); grid-column:1/-1; padding:30px 0; text-align:center; }
+.topbar { display:flex; align-items:center; gap:8px; }
+.topbar h1 { flex:1; }
+.gear { font-size:18px; padding:4px 10px; }
+.login { grid-column:1/-1; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; text-align:center; }
+.qr { background:#fff; display:inline-block; padding:10px; border-radius:10px; margin:12px 0; }
+.qr svg { width:220px; height:220px; display:block; }
+.hint { color:var(--sub); font-size:13px; }
+.list .row label small { color:var(--sub); margin-left:6px; }
+#dtools { display:flex; gap:6px; }
 </style>
 </head>
 <body>
 <header>
-  <h1 id="title">米家中控台<small id="meta"></small></h1>
+  <div class="topbar"><h1 id="title">米家中控台<small id="meta"></small></h1><button class="btn gear" id="gear" title="设置">⚙ 设置</button></div>
   <nav class="tabs" id="tabs"></nav>
 </header>
 <main id="grid"><div class="empty">加载中…</div></main>
-<dialog id="dlg"><div class="dhead"><h2 id="dtitle"></h2><button class="btn" id="dclose">关闭</button></div><div class="dbody" id="dbody"></div></dialog>
+<dialog id="dlg"><div class="dhead"><h2 id="dtitle"></h2><span id="dtools"></span><button class="btn" id="dclose">关闭</button></div><div class="dbody" id="dbody"></div></dialog>
 <div id="toast"></div>
 <script>
 const $ = s => document.querySelector(s);
-let HOME = null, STATE = {}, TAB = localStorage.getItem("tab") || "all", OPEN = null;
+let HOME = null, STATE = {}, SET = null, TAB = "all", OPEN = null, TIMER = null;
 
 async function api(path, body) {
   const r = await fetch(path, body ? { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) } : { cache:"no-store" });
@@ -91,7 +100,7 @@ function renderTabs() {
   for (const t of tabs) {
     const b = document.createElement("button");
     b.className = "tab" + (t.id === TAB ? " on" : ""); b.textContent = t.name;
-    b.onclick = () => { TAB = t.id; localStorage.setItem("tab", TAB); renderTabs(); render(); };
+    b.onclick = () => { TAB = t.id; renderTabs(); render(); };
     $("#tabs").append(b);
   }
 }
@@ -109,7 +118,8 @@ function render() {
     }
     return;
   }
-  const devs = HOME.devices.filter(d => TAB === "all" || d.room === TAB)
+  const devs = HOME.devices.filter(d => (TAB === "all" || d.room === TAB) && !SET.hidden.includes(d.did)
+      && !(SET.hide_offline && !d.online) && !(SET.hide_useless && d.useless))
     .sort((a, b) => (b.online - a.online) || (!!b.card.power - !!a.card.power) || a.name.localeCompare(b.name, "zh"));
   for (const d of devs) g.append(card(d));
 }
@@ -158,6 +168,10 @@ function findProp(s, sp) {
 
 async function openDetail(d) {
   OPEN = d; $("#dtitle").textContent = d.name; const body = $("#dbody");
+  const tools = $("#dtools"); tools.innerHTML = "";
+  for (const [label, fn] of [["改名", () => renameDev(d)], ["隐藏", () => hideDev(d)]]) {
+    const b = document.createElement("button"); b.className = "btn"; b.textContent = label; b.onclick = fn; tools.append(b);
+  }
   body.innerHTML = '<div class="empty">读取中…</div>'; $("#dlg").showModal();
   const r = await fetch(`/api/spec/${d.did}`); if (!r.ok) { body.innerHTML = '<div class="empty">这台设备没有公开规格，只能在米家 App 里控制</div>'; return; }
   const s = SPECS[d.did] = await r.json();
@@ -211,22 +225,144 @@ function propRow(d, svc, p, v) {
 }
 
 async function refresh() {
+  if (!HOME || !HOME.ready) return;
   try { STATE = await api("/api/state"); } catch { return; }
   if (TAB !== "scenes") render();
 }
+async function saveSettings(patch) {
+  SET = await api("/api/settings", patch);
+  return SET;
+}
+async function renameDev(d) {
+  const n = prompt(`给「${d.cloud_name}」起个名字（只在这个页面生效，不改米家；留空恢复原名）`, d.name);
+  if (n === null) return;
+  const names = { ...SET.names };
+  if (n.trim()) names[d.did] = n.trim(); else delete names[d.did];
+  await saveSettings({ names }); $("#dlg").close(); await init();
+}
+async function hideDev(d) {
+  if (!confirm(`隐藏「${d.name}」？之后可以在设置里恢复`)) return;
+  await saveSettings({ hidden: [...SET.hidden, d.did] }); $("#dlg").close(); render();
+}
+
+// ---------- 扫码登录 ----------
+function showLogin(box, msg) {
+  box.innerHTML = '<div class="login"><p></p><button class="btn" id="qrbtn">扫码登录米家</button><div id="qrarea"></div></div>';
+  box.querySelector("p").textContent = msg || "还没有登录米家账号";
+  box.querySelector("#qrbtn").onclick = async () => {
+    const area = box.querySelector("#qrarea");
+    area.innerHTML = '<p class="hint">正在获取二维码…</p>';
+    let r = await api("/api/login", {});
+    for (;;) {
+      if (r.state === "waiting") {
+        area.innerHTML = `<div class="qr">${r.svg}</div><p class="hint"></p>`;
+        area.querySelector(".hint").textContent = r.msg;
+      } else if (r.state === "ok") {
+        area.innerHTML = '<p>登录成功，正在加载设备…</p>';
+        setTimeout(() => location.reload(), 1000);
+        return;
+      } else {
+        area.innerHTML = '<p class="hint"></p>';
+        area.querySelector(".hint").textContent = r.msg || "登录失败，请重试";
+        return;
+      }
+      await new Promise(res => setTimeout(res, 2000));
+      r = (await api("/api/settings")).login;
+    }
+  };
+}
+
+// ---------- 设置页 ----------
+function row(label, el) {
+  const r = document.createElement("div"); r.className = "row";
+  r.innerHTML = "<label></label>"; r.querySelector("label").textContent = label;
+  r.append(el); return r;
+}
+function switchEl(on, onchange) {
+  const b = document.createElement("button"); b.className = "sw" + (on ? " on" : "");
+  b.onclick = () => { on = !on; b.classList.toggle("on", on); onchange(on); };
+  return b;
+}
+function selectEl(opts, value, onchange) {
+  const sel = document.createElement("select");
+  for (const [v, t] of opts) { const o = new Option(t, v); o.selected = String(v) === String(value); sel.append(o); }
+  sel.onchange = () => onchange(sel.value);
+  return sel;
+}
+function section(title, ...rows) {
+  const s = document.createElement("div"); s.className = "svc list";
+  s.innerHTML = "<h3></h3>"; s.querySelector("h3").textContent = title;
+  s.append(...rows); return s;
+}
+function smallBtn(label, fn) {
+  const b = document.createElement("button"); b.className = "btn"; b.textContent = label; b.onclick = fn; return b;
+}
+async function openSettings() {
+  OPEN = "settings";
+  SET = await api("/api/settings");
+  $("#dtitle").textContent = "设置"; $("#dtools").innerHTML = "";
+  const body = $("#dbody"); body.innerHTML = "";
+  if (!$("#dlg").open) $("#dlg").showModal();
+
+  const acct = document.createElement("div");
+  if (SET.logged_in) acct.append(row("已登录", smallBtn("重新扫码登录", () => showLogin(acct, "重新登录会替换当前保存的米家登录凭据"))));
+  else showLogin(acct, "还没有登录米家账号");
+  body.append(section("米家账号", acct));
+
+  if (SET.homes.length > 1) {
+    body.append(section("家庭", row("当前家庭", selectEl(SET.homes.map(h => [h, h]), SET.current_home,
+      async v => { await saveSettings({ home: v }); $("#dlg").close(); await init(); }))));
+  }
+
+  const rooms = HOME && HOME.ready ? HOME.rooms : [];
+  body.append(section("显示",
+    row("隐藏离线设备", switchEl(SET.hide_offline, v => saveSettings({ hide_offline: v }).then(render))),
+    row("隐藏没有可用功能的设备（无线开关、打印机等）", switchEl(SET.hide_useless, v => saveSettings({ hide_useless: v }).then(render))),
+    row("打开页面时显示", selectEl([["all", "全部"], ...rooms.map(r => [r.id, r.name]), ["scenes", "场景"]], SET.default_tab,
+      v => saveSettings({ default_tab: v }))),
+    row("自动刷新间隔", selectEl([[3, "3 秒"], [5, "5 秒"], [10, "10 秒"], [30, "30 秒"], [60, "1 分钟"]], SET.refresh_sec,
+      v => saveSettings({ refresh_sec: Number(v) }).then(startTimer)))));
+
+  const byId = Object.fromEntries(((HOME && HOME.devices) || []).map(d => [d.did, d]));
+  const hidden = SET.hidden.filter(id => byId[id]);
+  if (hidden.length) body.append(section("已隐藏的设备", ...hidden.map(id => row(byId[id].name, smallBtn("恢复", async () => {
+    await saveSettings({ hidden: SET.hidden.filter(x => x !== id) }); render(); openSettings();
+  })))));
+  const renamed = Object.keys(SET.names).filter(id => byId[id]);
+  if (renamed.length) body.append(section("改过名的设备", ...renamed.map(id => {
+    const r = row(SET.names[id], smallBtn("恢复原名", async () => {
+      const names = { ...SET.names }; delete names[id];
+      await saveSettings({ names }); await init(); openSettings();
+    }));
+    const small = document.createElement("small"); small.textContent = "原名：" + byId[id].cloud_name;
+    r.querySelector("label").append(small);
+    return r;
+  })));
+}
+
+function startTimer() {
+  clearInterval(TIMER);
+  TIMER = setInterval(() => { if (!document.hidden && !OPEN) refresh(); }, (SET.refresh_sec || 5) * 1000);
+}
 async function init() {
-  HOME = await api("/api/home");
+  [HOME, SET] = await Promise.all([api("/api/home"), api("/api/settings")]);
+  startTimer();
+  if (!HOME.ready) {
+    $("#meta").textContent = ""; $("#tabs").innerHTML = "";
+    return showLogin($("#grid"), HOME.error);
+  }
   $("#meta").textContent = `${HOME.home} · ${HOME.devices.length} 台设备`;
+  TAB = SET.default_tab;
   if (TAB !== "all" && TAB !== "scenes" && !HOME.rooms.some(r => r.id === TAB)) TAB = "all";
   renderTabs(); render(); await refresh();
-  // 预取卡片读数的规格（温湿度、有人）用来显示单位和中文
+  // 预取卡片读数的规格（温湿度、有人），用来显示单位和中文
   for (const d of HOME.devices.filter(d => d.card.readings.length && d.has_spec)) {
     fetch(`/api/spec/${d.did}`).then(r => r.json()).then(s => { SPECS[d.did] = s; }).then(() => TAB !== "scenes" && render());
   }
 }
-$("#dclose").onclick = () => { OPEN = null; $("#dlg").close(); };
+$("#gear").onclick = openSettings;
+$("#dclose").onclick = () => $("#dlg").close();
 $("#dlg").addEventListener("close", () => OPEN = null);
-setInterval(() => { if (!document.hidden && !OPEN) refresh(); }, 5000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 init();
 </script>

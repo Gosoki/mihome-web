@@ -1,7 +1,7 @@
 """mihome-web：网页版米家中控台。
 
 设备列表、场景、读写属性都走米家云（mijiaAPI）；有 token 和内网 IP 的 Wi-Fi 设备优先在局域网里用 miio 直连，
-失败再回落到云端。只监听内网，不做登录。
+失败再回落到云端。只监听内网，不做登录。网页上的设置存在 data/settings.json。
 """
 import ipaddress
 import json
@@ -24,6 +24,15 @@ CARD_READINGS = ("temperature", "relative-humidity", "occupancy-status")
 POWER_SERVICES = {"light", "switch", "outlet", "fan", "air-purifier", "heater", "air-conditioner",
                   "humidifier", "dehumidifier", "camera-control", "television"}
 LOCAL_BACKOFF = 600  # 本地直连失败后，这台设备多少秒内直接走云
+DEFAULT_SETTINGS = {
+    "home": "",                  # 空 = 用 config.toml 里的，再没有就用第一个家庭
+    "hide_offline": False,
+    "hide_useless": False,       # 隐藏既不能控制、也没有读数的设备（无线开关、打印机之类）
+    "refresh_sec": 5,
+    "default_tab": "all",
+    "names": {},                 # did → 自定义名称（只存在这里，不改米家）
+    "hidden": [],                # 隐藏的 did
+}
 
 
 def log(*a):
@@ -52,7 +61,17 @@ def is_private(ip):
 class Hub:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.api = mijiaAPI(str((HERE / cfg["auth"]).resolve()))
+        auth = (HERE / cfg["auth"]).resolve()
+        auth.parent.mkdir(parents=True, exist_ok=True)
+        self.api = mijiaAPI(str(auth))
+        self.settings_path = HERE / "data" / "settings.json"
+        self.settings = dict(DEFAULT_SETTINGS)
+        if self.settings_path.exists():
+            self.settings |= json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.homes = []
+        self.error = ""
+        self.login = {"state": "idle", "msg": ""}
+        self.login_lock = threading.Lock()
         self.cloud_lock = threading.Lock()
         self.pool = ThreadPoolExecutor(8)
         self.home = None
@@ -64,19 +83,34 @@ class Hub:
         self.legacy = set()   # 只认老 miio 指令的设备
         self.loaded_at = 0
         self.state_cache = (0, {})
-        self.refresh()
+        self.try_refresh()
 
     # ---------- 设备列表 ----------
     def cloud(self, fn, *a):
         with self.cloud_lock:
             return fn(*a)
 
+    def try_refresh(self):
+        try:
+            if not self.api.available:
+                self.error = "需要登录米家账号"
+                log(self.error)
+                return False
+            self.refresh()
+            self.error = ""
+            return True
+        except Exception as e:
+            self.error = f"加载设备失败：{e}"
+            log(self.error)
+            return False
+
     def refresh(self):
         homes = self.cloud(self.api.get_homes_list)
-        want = self.cfg.get("home", "")
-        home = next((h for h in homes if h["name"] == want), None) if want else (homes[0] if len(homes) == 1 else None)
+        self.homes = [h["name"] for h in homes]
+        want = self.settings["home"] or self.cfg.get("home", "")
+        home = next((h for h in homes if h["name"] == want), homes[0] if homes else None)
         if not home:
-            raise SystemExit(f"请在 config.toml 的 home 里写家庭名，可选：{[h['name'] for h in homes]}")
+            raise RuntimeError("这个米家账号下没有家庭")
         room_of = {d: r["id"] for r in home.get("roomlist", []) for d in r.get("dids", [])}
         devs = self.cloud(self.api.get_devices_list, home["id"])
         devices = {}
@@ -124,8 +158,63 @@ class Hub:
         return card
 
     def public_devices(self):
-        return [{k: d[k] for k in ("did", "name", "model", "room", "online", "local", "card")} | {"has_spec": bool(d["spec"])}
-                for d in self.devices.values()]
+        names = self.settings["names"]
+        out = []
+        for d in self.devices.values():
+            c, sp = d["card"], d["spec"] or {"services": []}
+            usable = any(p["w"] for s in sp["services"] for p in s["props"]) or any(
+                not a["in"] for s in sp["services"] for a in s["actions"])
+            out.append({k: d[k] for k in ("did", "model", "room", "online", "local", "card")} | {
+                "name": names.get(d["did"]) or d["name"], "cloud_name": d["name"],
+                "has_spec": bool(d["spec"]), "useless": not (usable or c["readings"])})
+        return out
+
+    # ---------- 设置和登录 ----------
+    def public_settings(self):
+        return self.settings | {"homes": self.homes, "current_home": self.home["name"] if self.home else "",
+                                "logged_in": self.home is not None or bool(self.api.available), "login": self.login}
+
+    def update_settings(self, body):
+        old_home = self.settings["home"]
+        for k, v in body.items():
+            if k in DEFAULT_SETTINGS and type(v) is type(DEFAULT_SETTINGS[k]):
+                self.settings[k] = v
+        self.settings["refresh_sec"] = min(max(self.settings["refresh_sec"], 2), 300)
+        self.settings["names"] = {k: str(v)[:40] for k, v in self.settings["names"].items() if str(v).strip()}
+        self.settings_path.parent.mkdir(exist_ok=True)
+        self.settings_path.write_text(json.dumps(self.settings, ensure_ascii=False, indent=1), encoding="utf-8")
+        if self.settings["home"] != old_home:
+            self.state_cache = (0, {})
+            self.try_refresh()
+        return self.public_settings()
+
+    def start_login(self):
+        """网页扫码登录：返回二维码 SVG，后台线程等待扫码完成。"""
+        import qrcode
+        import qrcode.image.svg
+        with self.login_lock:
+            if self.login["state"] == "waiting":
+                return self.login
+            data = self.api._get_qr_login_data()
+            if data.get("refreshed"):
+                self.login = {"state": "ok", "msg": "登录仍然有效，已刷新"}
+                self.try_refresh()
+                return self.login
+            svg = qrcode.make(data["loginUrl"], image_factory=qrcode.image.svg.SvgPathImage).to_string(encoding="unicode")
+            self.login = {"state": "waiting", "msg": "请用米家 App 扫码，2 分钟内有效", "svg": svg}
+            threading.Thread(target=self._finish_login, args=(data,), daemon=True).start()
+            return self.login
+
+    def _finish_login(self, data):
+        try:
+            self.api._complete_qr_login(data)
+            self.api._available_cache_time = 0
+            self.login = {"state": "ok", "msg": "登录成功"}
+            log("米家扫码登录成功")
+            self.try_refresh()
+        except Exception as e:
+            self.login = {"state": "error", "msg": f"登录失败：{e}"}
+            log(self.login["msg"])
 
     # ---------- 读写 ----------
     def try_legacy(self, did):
@@ -193,7 +282,7 @@ class Hub:
     def state(self):
         """所有设备卡片上的值，2 秒内重复请求直接用缓存。"""
         t, cached = self.state_cache
-        if time.time() - t < 2:
+        if time.time() - t < 2 or self.home is None:
             return cached
         if time.time() - self.loaded_at > self.cfg.get("refresh_min", 10) * 60:
             try:
@@ -272,8 +361,12 @@ def make_handler(hub):
             if path in ("/", "/index.html"):
                 return self._send(200, (static / "index.html").read_bytes(), "text/html; charset=utf-8")
             if path == "/api/home":
-                return self._send(200, {"home": hub.home["name"], "rooms": hub.rooms,
+                if hub.home is None:
+                    return self._send(200, {"ready": False, "error": hub.error})
+                return self._send(200, {"ready": True, "home": hub.home["name"], "rooms": hub.rooms,
                                         "devices": hub.public_devices(), "scenes": hub.scenes})
+            if path == "/api/settings":
+                return self._send(200, hub.public_settings())
             if path == "/api/state":
                 return self._send(200, hub.state())
             if path.startswith("/api/spec/"):
@@ -285,6 +378,10 @@ def make_handler(hub):
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
                 path = self.path
+                if path == "/api/settings":
+                    return self._send(200, hub.update_settings(body))
+                if path == "/api/login":
+                    return self._send(200, hub.start_login())
                 if path == "/api/get":
                     vals = hub.get_props([(i["did"], int(i["siid"]), int(i["piid"])) for i in body["items"]])
                     return self._send(200, vals)
