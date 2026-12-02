@@ -37,6 +37,7 @@ DEFAULT_SETTINGS = {
     "names": {},                 # did → 自定义名称（只存在这里，不改米家）
     "hidden": [],                # 隐藏的 did
     "pinned": [],                # 首页上的东西，按顺序："d:<did>" 设备、"s:<scene_id>" 场景
+    "order": [],                 # 「全部」里拖出来的设备顺序（did），没排过的按默认规则排在后面
 }
 
 
@@ -189,6 +190,7 @@ class Hub:
         self.settings["refresh_sec"] = min(max(self.settings["refresh_sec"], 2), 300)
         self.settings["names"] = {k: str(v)[:40] for k, v in self.settings["names"].items() if str(v).strip()}
         self.settings["pinned"] = list(dict.fromkeys(str(x) for x in self.settings["pinned"] if str(x)[:2] in ("d:", "s:")))
+        self.settings["order"] = list(dict.fromkeys(str(x) for x in self.settings["order"]))
         self.settings_path.parent.mkdir(exist_ok=True)
         self.settings_path.write_text(json.dumps(self.settings, ensure_ascii=False, indent=1), encoding="utf-8")
         if self.settings["home"] != old_home:

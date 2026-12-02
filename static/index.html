@@ -69,6 +69,7 @@ html { -webkit-tap-highlight-color:transparent; -webkit-text-size-adjust:100%; }
 button, select, .card, .tab { touch-action:manipulation; }
 .card, button, .tabs, .sec { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 .card { transition:transform .1s; }
+.card.dragging { transition:none; z-index:10; opacity:.92; box-shadow:0 10px 28px #0006; border-color:var(--accent); }
 .card:active:not(:has(button:active)) { transform:scale(.98); }
 .tab:active, .sw:active { transform:scale(.95); }
 /* 按手指操作的尺寸来：平板浏览器常把自己报成鼠标设备，所以不按 pointer:coarse 区分，一律加大 */
@@ -133,10 +134,12 @@ function renderTabs() {
   }
   // 设置放在标签行最后，右上角留给嵌入方（比如 hiyori）的关闭按钮
   const g = document.createElement("button"); g.className = "tab"; g.textContent = "⚙ 设置"; g.onclick = openSettings;
+  g.style.marginLeft = "auto";  // 靠右
   $("#tabs").append(g);
 }
 
 function render() {
+  if (DRAG) return;  // 正在拖，等松手再重画
   const g = $("#grid"); g.innerHTML = "";
   if (TAB === "pinned") {
     const items = pinnedItems();
@@ -159,9 +162,11 @@ const pinnedItems = () => SET.pinned.map(k => k.startsWith("s:") ? sceneOf(k.sli
 function shownDevices() {
   if (TAB === "scenes") return [];
   if (TAB === "pinned") return pinnedItems().filter(it => it.did);
+  const pos = new Map(SET.order.map((did, i) => [did, i]));  // 拖过的按拖出来的顺序，没拖过的按默认规则排在后面
   return HOME.devices.filter(d => (TAB === "all" || d.room === TAB) && !SET.hidden.includes(d.did)
       && !(SET.hide_offline && !d.online) && !(SET.hide_useless && d.useless))
-    .sort((a, b) => (b.online - a.online) || (!!b.card.power - !!a.card.power) || a.name.localeCompare(b.name, "zh"));
+    .sort((a, b) => ((pos.get(a.did) ?? 1e9) - (pos.get(b.did) ?? 1e9))
+      || (b.online - a.online) || (!!b.card.power - !!a.card.power) || a.name.localeCompare(b.name, "zh"));
 }
 // 全部、首页按类分栏：能开关的电器、温湿度、人体传感器、其他设备、场景；每栏内保持原来的顺序
 function kindOf(it) {
@@ -175,9 +180,66 @@ function sections(g, items) {
     const list = items.filter(it => kindOf(it) === k);
     if (!list.length) return;
     const h = document.createElement("div"); h.className = "sec"; h.textContent = `${title} · ${list.length}`;
-    g.append(h, ...list.map(it => it.did ? card(it) : sceneCard(it)));
+    g.append(h, ...list.map(it => {
+      const c = it.did ? card(it) : sceneCard(it);
+      c.dataset.k = it.did ? "d:" + it.did : "s:" + it.id; c.dataset.kind = k;
+      enableDrag(c);
+      return c;
+    }));
   });
 }
+
+// ---------- 首页、全部：长按卡片拖动排序（同一栏里换位置）----------
+// 长按 0.4 秒才开始拖，短按照常打开详情、手指一划照常滚动；挂屏页不能拖，免得被碰乱
+let DRAG = null, DRAG_END = 0;
+function enableDrag(c) {
+  if (KIOSK || (TAB !== "pinned" && TAB !== "all")) return;
+  c.addEventListener("contextmenu", e => e.preventDefault());  // 触屏长按不弹菜单
+  c.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || e.target.closest("button") || DRAG) return;
+    const sx = e.clientX, sy = e.clientY;
+    const stop = () => { clearTimeout(timer); for (const t of ["pointermove", "pointerup", "pointercancel"]) c.removeEventListener(t, watch); };
+    const watch = ev => { if (ev.type !== "pointermove" || Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) stop(); };
+    const timer = setTimeout(() => { stop(); startDrag(c, e.pointerId, sx, sy); }, 400);
+    for (const t of ["pointermove", "pointerup", "pointercancel"]) c.addEventListener(t, watch);
+  });
+}
+function startDrag(c, pointerId, x, y) {
+  const r = c.getBoundingClientRect();
+  DRAG = { c, gx: x - r.left, gy: y - r.top };
+  c.classList.add("dragging");
+  try { c.setPointerCapture(pointerId); } catch {}
+  if (navigator.vibrate) navigator.vibrate(15);
+  const move = e => placeDrag(e.clientX, e.clientY);
+  const end = () => { for (const [t, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) c.removeEventListener(t, f); endDrag(); };
+  for (const [t, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) c.addEventListener(t, f);
+  placeDrag(x, y);
+}
+function placeDrag(x, y) {
+  const c = DRAG.c;
+  const under = document.elementsFromPoint(x, y).find(el => el.classList && el.classList.contains("card") && el !== c);
+  if (under && under.dataset.kind === c.dataset.kind) {  // 只在同一栏里换位置
+    const all = [...c.parentNode.children];
+    if (all.indexOf(under) < all.indexOf(c)) under.before(c); else under.after(c);
+  }
+  c.style.transform = "";
+  const r = c.getBoundingClientRect();
+  c.style.transform = `translate(${x - DRAG.gx - r.left}px, ${y - DRAG.gy - r.top}px) scale(1.03)`;
+  if (y < 90) scrollBy(0, -14); else if (y > innerHeight - 60) scrollBy(0, 14);  // 拖到边上自动滚
+}
+async function endDrag() {
+  const c = DRAG.c; DRAG = null; DRAG_END = Date.now();
+  c.classList.remove("dragging"); c.style.transform = "";
+  const keys = [...$("#grid").querySelectorAll(".card")].map(x => x.dataset.k);
+  if (TAB === "pinned") await saveSettings({ pinned: [...keys, ...SET.pinned.filter(k => !keys.includes(k))] });
+  else {
+    const dids = keys.map(k => k.slice(2));
+    await saveSettings({ order: [...dids, ...SET.order.filter(d => !dids.includes(d))] });
+  }
+  render();
+}
+document.addEventListener("click", e => { if (Date.now() - DRAG_END < 400) { e.stopPropagation(); e.preventDefault(); } }, true);  // 松手那一下不算点击
+document.addEventListener("touchmove", e => { if (DRAG) e.preventDefault(); }, { passive:false });  // 拖的时候页面别跟着滚
 
 const sceneOf = id => HOME.scenes.find(s => String(s.id) === id);
 const isPinned = k => SET.pinned.includes(k);
@@ -425,18 +487,15 @@ async function openSettings() {
   const byId = Object.fromEntries(((HOME && HOME.devices) || []).map(d => [d.did, d]));
   const pinName = k => k.startsWith("s:") ? (HOME && HOME.ready && sceneOf(k.slice(2)) || {}).name : (byId[k.slice(2)] || {}).name;
   const pins = SET.pinned.filter(pinName);
-  const move = async (i, j) => {
-    const a = [...pins]; [a[i], a[j]] = [a[j], a[i]];
-    await saveSettings({ pinned: a }); render(); openSettings();
-  };
   const kiosk = document.createElement("p"); kiosk.className = "hint";
   kiosk.textContent = `挂屏地址：${location.origin}/home（只显示首页，没有房间标签和设置，适合平板常亮挂着）`;
-  body.append(section("首页", ...pins.map((k, i) => {
-    const r = row((k.startsWith("s:") ? "场景 · " : "") + pinName(k), smallBtn("↑", () => i && move(i, i - 1)));
-    r.append(smallBtn("↓", () => i < pins.length - 1 && move(i, i + 1)),
-      smallBtn("移除", async () => { await saveSettings({ pinned: SET.pinned.filter(x => x !== k) }); render(); openSettings(); }));
-    return r;
-  }), ...(pins.length ? [] : [Object.assign(document.createElement("p"), { className:"hint", textContent:"还没有东西：在设备详情里点「加到首页」，或在场景卡片上点「☆」" })]), kiosk));
+  const sortHint = Object.assign(document.createElement("p"), { className:"hint", textContent:"排序：在「首页」「全部」里长按卡片，拖到想要的位置" });
+  body.append(section("首页", ...pins.map(k => row((k.startsWith("s:") ? "场景 · " : "") + pinName(k),
+      smallBtn("移除", async () => { await saveSettings({ pinned: SET.pinned.filter(x => x !== k) }); render(); openSettings(); }))),
+    ...(pins.length ? [] : [Object.assign(document.createElement("p"), { className:"hint", textContent:"还没有东西：在设备详情里点「加到首页」，或在场景卡片上点「☆」" })]),
+    sortHint, kiosk));
+  if (SET.order.length) body.append(section("排序", row("「全部」里拖过的顺序",
+    smallBtn("恢复默认", async () => { await saveSettings({ order: [] }); render(); openSettings(); }))));
   const hidden = SET.hidden.filter(id => byId[id]);
   if (hidden.length) body.append(section("已隐藏的设备", ...hidden.map(id => row(byId[id].name, smallBtn("恢复", async () => {
     await saveSettings({ hidden: SET.hidden.filter(x => x !== id) }); render(); openSettings();
