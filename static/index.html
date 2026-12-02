@@ -56,7 +56,6 @@ dialog::backdrop { background:#0007; }
 .empty { color:var(--sub); grid-column:1/-1; padding:30px 0; text-align:center; }
 .topbar { display:flex; align-items:center; gap:8px; }
 .topbar h1 { flex:1; }
-.gear { font-size:16px; padding:9px 16px; }
 .login { grid-column:1/-1; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; text-align:center; }
 .qr { background:#fff; display:inline-block; padding:10px; border-radius:10px; margin:12px 0; }
 .qr svg { width:220px; height:220px; display:block; }
@@ -88,7 +87,7 @@ html, dialog { scrollbar-color:var(--line) transparent; }
 </head>
 <body>
 <header>
-  <div class="topbar"><h1 id="title">米家中控台<small id="meta"></small></h1><button class="btn gear" id="gear" title="设置">⚙ 设置</button></div>
+  <div class="topbar"><h1 id="title">米家中控台<small id="meta"></small></h1></div>
   <nav class="tabs" id="tabs"></nav>
 </header>
 <main id="grid"><div class="empty">加载中…</div></main>
@@ -132,6 +131,9 @@ function renderTabs() {
     b.onclick = () => { TAB = t.id; renderTabs(); render(); refresh(); };
     $("#tabs").append(b);
   }
+  // 设置放在标签行最后，右上角留给嵌入方（比如 hiyori）的关闭按钮
+  const g = document.createElement("button"); g.className = "tab"; g.textContent = "⚙ 设置"; g.onclick = openSettings;
+  $("#tabs").append(g);
 }
 
 function render() {
@@ -470,8 +472,7 @@ async function init() {
     fetch(`/api/spec/${d.did}`).then(r => r.json()).then(s => { SPECS[d.did] = s; }).then(() => TAB !== "scenes" && render());
   }
 }
-$("#gear").onclick = openSettings;
-if (KIOSK) { $("#gear").style.display = $("#tabs").style.display = "none"; }
+if (KIOSK) $("#tabs").style.display = "none";
 $("#dclose").onclick = () => $("#dlg").close();
 $("#dlg").addEventListener("close", () => OPEN = null);
 // 点弹窗外的空白处关闭（按下和松开都在空白处才算，拖滑块拖出去不会误关）
