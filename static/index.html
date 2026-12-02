@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>米家中控台</title>
+<style>
+:root { --bg:#f4f5f7; --card:#fff; --text:#1d1f23; --sub:#6b7280; --line:#e3e5e9; --accent:#16a34a; --accent-weak:#dcfce7; --warn:#dc2626; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#121417; --card:#1d2025; --text:#e8eaed; --sub:#9aa0a6; --line:#2c3036; --accent:#22c55e; --accent-weak:#163a24; --warn:#f87171; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
+header { position:sticky; top:0; z-index:5; background:var(--bg); padding:12px 16px 0; }
+h1 { margin:0 0 10px; font-size:20px; }
+h1 small { color:var(--sub); font-size:13px; font-weight:normal; margin-left:8px; }
+.tabs { display:flex; gap:6px; overflow-x:auto; padding-bottom:10px; scrollbar-width:none; }
+.tab { flex:none; border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:999px; padding:6px 14px; font-size:14px; cursor:pointer; }
+.tab.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+main { padding:4px 16px 32px; display:grid; gap:10px; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; min-height:86px; display:flex; flex-direction:column; gap:6px; cursor:pointer; position:relative; }
+.card.off-line { opacity:.45; }
+.card.is-on { border-color:var(--accent); background:linear-gradient(var(--accent-weak),var(--card) 70%); }
+.name { font-weight:600; padding-right:46px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.sub { color:var(--sub); font-size:13px; }
+.badge { font-size:11px; color:var(--accent); border:1px solid var(--accent); border-radius:6px; padding:0 4px; margin-left:4px; }
+.pwr { position:absolute; top:10px; right:10px; width:38px; height:38px; border-radius:50%; border:1px solid var(--line); background:var(--bg); color:var(--sub); font-size:18px; cursor:pointer; }
+.pwr.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+.ir { display:flex; gap:6px; margin-top:auto; }
+.btn { border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; padding:5px 12px; cursor:pointer; font-size:14px; }
+.btn:active, .pwr:active { transform:scale(.96); }
+.scene { justify-content:center; align-items:flex-start; }
+dialog { border:none; border-radius:16px; padding:0; width:min(560px,100vw - 24px); max-height:85vh; background:var(--card); color:var(--text); }
+dialog::backdrop { background:#0007; }
+.dhead { position:sticky; top:0; background:var(--card); display:flex; align-items:center; gap:8px; padding:14px 16px; border-bottom:1px solid var(--line); }
+.dhead h2 { margin:0; font-size:17px; flex:1; }
+.dbody { padding:4px 16px 16px; }
+.svc h3 { font-size:13px; color:var(--sub); margin:14px 0 6px; font-weight:600; }
+.row { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }
+.row label { flex:1; }
+.row .val { color:var(--sub); min-width:60px; text-align:right; }
+.row input[type=range] { flex:1.4; accent-color:var(--accent); }
+.row select { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:4px 6px; }
+.sw { width:46px; height:26px; border-radius:13px; border:none; background:var(--line); position:relative; cursor:pointer; flex:none; }
+.sw::after { content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; transition:left .15s; }
+.sw.on { background:var(--accent); } .sw.on::after { left:23px; }
+#toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:#222d; color:#fff; padding:8px 14px; border-radius:10px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; }
+#toast.show { opacity:1; } #toast.err { background:var(--warn); }
+.empty { color:var(--sub); grid-column:1/-1; padding:30px 0; text-align:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">米家中控台<small id="meta"></small></h1>
+  <nav class="tabs" id="tabs"></nav>
+</header>
+<main id="grid"><div class="empty">加载中…</div></main>
+<dialog id="dlg"><div class="dhead"><h2 id="dtitle"></h2><button class="btn" id="dclose">关闭</button></div><div class="dbody" id="dbody"></div></dialog>
+<div id="toast"></div>
+<script>
+const $ = s => document.querySelector(s);
+let HOME = null, STATE = {}, TAB = localStorage.getItem("tab") || "all", OPEN = null;
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) } : { cache:"no-store" });
+  return r.json();
+}
+function toast(msg, err) {
+  const t = $("#toast"); t.textContent = msg; t.className = "show" + (err ? " err" : "");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.className = "", 1800);
+}
+function report(r, what) {
+  if (r.ok) toast(`${what}：${r.via} ${r.ms}ms`); else toast(`${what}失败${r.error ? "：" + r.error : ""}`, true);
+}
+const key = (did, sp) => `${did}/${sp[0]}/${sp[1]}`;
+const roomName = id => (HOME.rooms.find(r => r.id === id) || {}).name || "未分配";
+const UNIT = { celsius:"°C", percentage:"%", watt:"W", kWh:"kWh", lux:"lx", minutes:"分", seconds:"秒", kelvin:"K" };
+
+function fmt(p, v) {
+  if (v === undefined || v === null) return "—";
+  const e = (p.values || []).find(x => x.value === v);
+  if (e) return e.name;
+  if (typeof v === "boolean") return v ? "开" : "关";
+  if (typeof v === "number" && !Number.isInteger(v)) v = Math.round(v * 10) / 10;
+  return v + (UNIT[p.unit] || (p.unit ? " " + p.unit : ""));
+}
+
+function renderTabs() {
+  const tabs = [{ id:"all", name:"全部" }, ...HOME.rooms.filter(r => HOME.devices.some(d => d.room === r.id)), { id:"scenes", name:"场景" }];
+  $("#tabs").innerHTML = "";
+  for (const t of tabs) {
+    const b = document.createElement("button");
+    b.className = "tab" + (t.id === TAB ? " on" : ""); b.textContent = t.name;
+    b.onclick = () => { TAB = t.id; localStorage.setItem("tab", TAB); renderTabs(); render(); };
+    $("#tabs").append(b);
+  }
+}
+
+function render() {
+  const g = $("#grid"); g.innerHTML = "";
+  if (TAB === "scenes") {
+    if (!HOME.scenes.length) g.innerHTML = '<div class="empty">米家 App 里还没有手动场景</div>';
+    for (const s of HOME.scenes) {
+      const c = document.createElement("div"); c.className = "card scene";
+      c.innerHTML = `<div class="name"></div><button class="btn">执行</button>`;
+      c.querySelector(".name").textContent = s.name;
+      c.querySelector("button").onclick = async e => { e.stopPropagation(); report(await api("/api/scene", { id:s.id }), s.name); };
+      g.append(c);
+    }
+    return;
+  }
+  const devs = HOME.devices.filter(d => TAB === "all" || d.room === TAB)
+    .sort((a, b) => (b.online - a.online) || (!!b.card.power - !!a.card.power) || a.name.localeCompare(b.name, "zh"));
+  for (const d of devs) g.append(card(d));
+}
+
+function card(d) {
+  const c = document.createElement("div");
+  const pk = d.card.power && key(d.did, d.card.power), on = pk && STATE[pk] === true;
+  c.className = "card" + (d.online ? "" : " off-line") + (on ? " is-on" : "");
+  const readings = d.card.readings.map(sp => STATE[key(d.did, sp)]).filter(v => v !== undefined);
+  c.innerHTML = `<div class="name"></div><div class="sub"></div>`;
+  c.querySelector(".name").textContent = d.name;
+  const sub = c.querySelector(".sub");
+  sub.textContent = [TAB === "all" ? roomName(d.room) : "", !d.online ? "离线" : "", ...readings.map((v, i) => fmtReading(d, i, v))].filter(Boolean).join(" · ");
+  if (d.local) sub.insertAdjacentHTML("beforeend", '<span class="badge">本地</span>');
+  if (d.card.power && d.online) {
+    const b = document.createElement("button"); b.className = "pwr" + (on ? " on" : ""); b.textContent = "⏻";
+    b.onclick = async e => {
+      e.stopPropagation();
+      const v = !(STATE[pk] === true); STATE[pk] = v; render();
+      const r = await api("/api/set", { did:d.did, siid:d.card.power[0], piid:d.card.power[1], value:v });
+      report(r, `${d.name}${v ? "开" : "关"}`); if (!r.ok) refresh();
+    };
+    c.append(b);
+  } else if (d.card.onoff && d.online) {
+    const w = document.createElement("div"); w.className = "ir";
+    for (const [label, aiid] of [["开", d.card.onoff[1]], ["关", d.card.onoff[2]]]) {
+      const b = document.createElement("button"); b.className = "btn"; b.textContent = label;
+      b.onclick = async e => { e.stopPropagation(); report(await api("/api/action", { did:d.did, siid:d.card.onoff[0], aiid, in:[] }), `${d.name}${label}`); };
+      w.append(b);
+    }
+    c.append(w);
+  }
+  c.onclick = () => openDetail(d);
+  return c;
+}
+const SPECS = {};
+function fmtReading(d, i, v) {
+  const sp = d.card.readings[i], s = SPECS[d.did];
+  if (s) { const p = findProp(s, sp); if (p) return fmt(p, v); }
+  return typeof v === "number" && !Number.isInteger(v) ? (Math.round(v * 10) / 10) : String(v);
+}
+function findProp(s, sp) {
+  const svc = s.services.find(x => x.siid === sp[0]);
+  return svc && svc.props.find(p => p.piid === sp[1]);
+}
+
+async function openDetail(d) {
+  OPEN = d; $("#dtitle").textContent = d.name; const body = $("#dbody");
+  body.innerHTML = '<div class="empty">读取中…</div>'; $("#dlg").showModal();
+  const r = await fetch(`/api/spec/${d.did}`); if (!r.ok) { body.innerHTML = '<div class="empty">这台设备没有公开规格，只能在米家 App 里控制</div>'; return; }
+  const s = SPECS[d.did] = await r.json();
+  const items = s.services.flatMap(x => x.props.filter(p => p.r).map(p => ({ did:d.did, siid:x.siid, piid:p.piid })));
+  const vals = d.online && items.length ? await api("/api/get", { items }) : {};
+  if (OPEN !== d) return;
+  body.innerHTML = "";
+  for (const svc of s.services) {
+    const sec = document.createElement("div"); sec.className = "svc";
+    sec.innerHTML = "<h3></h3>"; sec.querySelector("h3").textContent = svc.name;
+    for (const p of svc.props) sec.append(propRow(d, svc, p, vals[`${d.did}/${svc.siid}/${p.piid}`]));
+    for (const a of svc.actions) {
+      if (a.in.length) continue;
+      const row = document.createElement("div"); row.className = "row";
+      row.innerHTML = "<label></label>"; row.querySelector("label").textContent = a.name;
+      const b = document.createElement("button"); b.className = "btn"; b.textContent = "执行"; b.disabled = !d.online;
+      b.onclick = async () => report(await api("/api/action", { did:d.did, siid:svc.siid, aiid:a.aiid, in:[] }), a.name);
+      row.append(b); sec.append(row);
+    }
+    if (sec.children.length > 1) body.append(sec);
+  }
+}
+
+function propRow(d, svc, p, v) {
+  const row = document.createElement("div"); row.className = "row";
+  row.innerHTML = "<label></label>"; row.querySelector("label").textContent = p.name;
+  const set = async val => {
+    const r = await api("/api/set", { did:d.did, siid:svc.siid, piid:p.piid, value:val });
+    report(r, p.name); if (r.ok) refresh();
+  };
+  const val = document.createElement("span"); val.className = "val"; val.textContent = fmt(p, v);
+  if (!p.w || !d.online) { row.append(val); return row; }
+  if (p.format === "bool") {
+    const b = document.createElement("button"); b.className = "sw" + (v ? " on" : "");
+    b.onclick = () => { v = !v; b.classList.toggle("on", v); set(v); };
+    row.append(b);
+  } else if (p.values.length) {
+    const sel = document.createElement("select");
+    for (const e of p.values) { const o = new Option(e.name, e.value); o.selected = e.value === v; sel.append(o); }
+    if (v === undefined) sel.selectedIndex = -1;
+    sel.onchange = () => set(Number(sel.value));
+    row.append(sel);
+  } else if (p.range && p.format !== "string") {
+    const [min, max, step] = p.range, inp = document.createElement("input");
+    Object.assign(inp, { type:"range", min, max, step:step || 1, value:v ?? min });
+    inp.oninput = () => val.textContent = fmt(p, Number(inp.value));
+    inp.onchange = () => set(Number(inp.value));
+    row.append(inp, val);
+  } else row.append(val);
+  return row;
+}
+
+async function refresh() {
+  try { STATE = await api("/api/state"); } catch { return; }
+  if (TAB !== "scenes") render();
+}
+async function init() {
+  HOME = await api("/api/home");
+  $("#meta").textContent = `${HOME.home} · ${HOME.devices.length} 台设备`;
+  if (TAB !== "all" && TAB !== "scenes" && !HOME.rooms.some(r => r.id === TAB)) TAB = "all";
+  renderTabs(); render(); await refresh();
+  // 预取卡片读数的规格（温湿度、有人）用来显示单位和中文
+  for (const d of HOME.devices.filter(d => d.card.readings.length && d.has_spec)) {
+    fetch(`/api/spec/${d.did}`).then(r => r.json()).then(s => { SPECS[d.did] = s; }).then(() => TAB !== "scenes" && render());
+  }
+}
+$("#dclose").onclick = () => { OPEN = null; $("#dlg").close(); };
+$("#dlg").addEventListener("close", () => OPEN = null);
+setInterval(() => { if (!document.hidden && !OPEN) refresh(); }, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+init();
+</script>
+</body>
+</html>

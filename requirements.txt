@@ -1,0 +1,2 @@
+mijiaAPI==5.0.0
+pycryptodome>=3.15

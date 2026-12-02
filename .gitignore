@@ -1,0 +1,5 @@
+.venv/
+auth/
+__pycache__/
+config.toml
+spec-cache/
