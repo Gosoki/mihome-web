@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>米家中控台</title>
 <style>
-:root { --bg:#f4f5f7; --card:#fff; --text:#1d1f23; --sub:#6b7280; --line:#e3e5e9; --accent:#16a34a; --accent-weak:#dcfce7; --warn:#dc2626; }
+:root { color-scheme:light dark; --bg:#f4f5f7; --card:#fff; --text:#1d1f23; --sub:#6b7280; --line:#e3e5e9; --accent:#16a34a; --accent-weak:#dcfce7; --warn:#dc2626; }
 @media (prefers-color-scheme: dark) {
   :root { --bg:#121417; --card:#1d2025; --text:#e8eaed; --sub:#9aa0a6; --line:#2c3036; --accent:#22c55e; --accent-weak:#163a24; --warn:#f87171; }
 }
@@ -36,7 +36,7 @@ main { padding:4px 16px 32px; display:grid; gap:12px; grid-template-columns:repe
 .scene { justify-content:center; align-items:flex-start; }
 dialog { border:none; border-radius:16px; padding:0; width:min(560px,100vw - 24px); max-height:85vh; background:var(--card); color:var(--text); }
 dialog::backdrop { background:#0007; }
-.dhead { position:sticky; top:0; background:var(--card); display:flex; align-items:center; gap:8px; padding:14px 16px; border-bottom:1px solid var(--line); }
+.dhead { position:sticky; top:0; z-index:2; background:var(--card); display:flex; align-items:center; gap:8px; padding:14px 16px; border-bottom:1px solid var(--line); }
 .dhead h2 { margin:0; font-size:17px; flex:1; }
 .dbody { padding:4px 16px 16px; }
 .svc h3 { font-size:13px; color:var(--sub); margin:14px 0 6px; font-weight:600; }
@@ -60,6 +60,28 @@ dialog::backdrop { background:#0007; }
 .hint { color:var(--sub); font-size:13px; }
 .list .row label small { color:var(--sub); margin-left:6px; }
 #dtools { display:flex; gap:6px; }
+.dhead { flex-wrap:wrap; } .dhead .btn { white-space:nowrap; }
+@media (max-width:520px) { #dclose { order:1; } #dtools { order:2; flex-basis:100%; } }
+/* 触屏：去掉点按高亮和双击缩放的延迟，长按不选中文字、不弹菜单；按下有反馈 */
+html { -webkit-tap-highlight-color:transparent; -webkit-text-size-adjust:100%; }
+button, select, .card, .tab { touch-action:manipulation; }
+.card, button, .tabs, .sec { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+.card { transition:transform .1s; }
+.card:active:not(:has(button:active)) { transform:scale(.98); }
+.tab:active, .sw:active { transform:scale(.95); }
+/* 手指操作的设备：小按钮、开关、下拉框、滑块加大 */
+@media (pointer:coarse) {
+  .btn { min-height:44px; padding:10px 16px; font-size:16px; }
+  .row { min-height:56px; }
+  .row select { min-height:40px; padding:6px 8px; font-size:16px; }
+  .sw { width:56px; height:32px; border-radius:16px; }
+  .sw::after { width:26px; height:26px; } .sw.on::after { left:27px; }
+  .row input[type=range] { -webkit-appearance:none; appearance:none; height:40px; background:transparent; }
+  .row input[type=range]::-webkit-slider-runnable-track { height:6px; border-radius:3px; background:var(--line); }
+  .row input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:28px; height:28px; margin-top:-11px; border-radius:50%; background:var(--accent); }
+  .row input[type=range]::-moz-range-track { height:6px; border-radius:3px; background:var(--line); }
+  .row input[type=range]::-moz-range-thumb { width:28px; height:28px; border:none; border-radius:50%; background:var(--accent); }
+}
 </style>
 </head>
 <body>
@@ -428,6 +450,10 @@ $("#gear").onclick = openSettings;
 if (KIOSK) { $("#gear").style.display = $("#tabs").style.display = "none"; }
 $("#dclose").onclick = () => $("#dlg").close();
 $("#dlg").addEventListener("close", () => OPEN = null);
+document.addEventListener("touchstart", () => {}, { passive:true });  // 让 iOS 上 :active 按下效果生效
+document.addEventListener("click", e => {  // 安卓上按开关、按钮时轻震一下
+  if (e.target.closest(".pwr, .card .btn, .sw") && navigator.vibrate) navigator.vibrate(10);
+});
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 init();
 </script>
