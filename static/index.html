@@ -21,7 +21,7 @@ main { padding:4px 16px 32px; display:grid; gap:12px; grid-template-columns:repe
 @media (max-width:520px) { main { grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; } }
 .sec { grid-column:1/-1; color:var(--sub); font-size:14px; font-weight:600; margin-top:10px; }
 .sec:first-child { margin-top:0; }
-.card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; min-height:108px; display:flex; flex-direction:column; gap:6px; cursor:pointer; position:relative; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; min-height:128px; display:flex; flex-direction:column; gap:6px; cursor:pointer; position:relative; }
 .card.off-line { opacity:.45; }
 .card.is-on { border-color:var(--accent); background:linear-gradient(var(--accent-weak),var(--card) 70%); }
 .name { font-weight:600; font-size:16px; padding-right:54px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
@@ -252,7 +252,11 @@ function propRow(d, svc, p, v) {
   if (!p.w || !d.online) { row.append(val); return row; }
   if (p.format === "bool") {
     const b = document.createElement("button"); b.className = "sw" + (v ? " on" : "");
-    b.onclick = () => { v = !v; b.classList.toggle("on", v); set(v); };
+    b.onclick = () => {
+      // 摄像机的开关关掉是休眠：停监控、停录像，先确认
+      if (v && svc.key === "camera-control" && p.key === "on" && !confirm(`关闭「${d.name}」？摄像机会休眠，不出画面、不录像`)) return;
+      v = !v; b.classList.toggle("on", v); set(v);
+    };
     row.append(b);
   } else if (p.values.length) {
     const sel = document.createElement("select");

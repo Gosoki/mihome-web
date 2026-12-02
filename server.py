@@ -20,9 +20,10 @@ import spec
 
 HERE = Path(__file__).parent
 CARD_READINGS = ("temperature", "relative-humidity", "occupancy-status")
-# 只有这些服务里的「开关」才算设备的主开关（排除指示灯、闹钟之类）
+# 只有这些服务里的「开关」才算设备的主开关（排除指示灯、闹钟之类）。
+# 摄像机的开关是休眠（停监控、停录像），不放卡片上一键关，要在详情里操作
 POWER_SERVICES = {"light", "switch", "outlet", "fan", "air-purifier", "heater", "air-conditioner",
-                  "humidifier", "dehumidifier", "camera-control", "television"}
+                  "humidifier", "dehumidifier", "television"}
 LOCAL_BACKOFF = 600  # 本地直连失败后，这台设备多少秒内直接走云
 DEFAULT_SETTINGS = {
     "home": "",                  # 空 = 用 config.toml 里的，再没有就用第一个家庭
