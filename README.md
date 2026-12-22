@@ -4,7 +4,16 @@
 
 思路参考 [MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows)：同样基于 [mijiaAPI](https://github.com/Do1e/mijia-api)，按设备规格自动生成控件，只是做成网页。
 
-![电脑上的样子](docs/desktop.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/desktop-light.png">
+  <img src="docs/desktop.png" alt="电脑上：左边是房间导航，右边是设备卡片，灯的填充宽度是亮度、颜色是色温">
+</picture>
+
+| 首页 | 灯的详情 | 温湿度曲线 |
+|:---:|:---:|:---:|
+| <img src="docs/phone-home.png" width="250" alt="手机上的首页"> | <img src="docs/phone-lamp.png" width="250" alt="灯的详情：开关、亮度、色温、颜色"> | <img src="docs/phone-climate.png" width="250" alt="7 天的温度和湿度曲线"> |
+
+<sub>截图来自自带的演示模式，都是假数据。</sub>
 
 **和米家 App 最大的不同**
 - **快**：有内网 IP 的 Wi-Fi 设备（灯、插座等），指令直接在局域网里用 miio 协议发给设备，不绕小米云，一般 20–40ms。直连连着两次没回应才改走云端。人在海外、小米云延迟高或丢包时，差别最明显。
@@ -27,6 +36,11 @@
 | 网页扫码登录 | 第一次打开页面直接扫码登录米家，不用在服务器上跑命令 |
 | 手机、平板、电脑 | 深浅色跟随系统；手机上可以「添加到主屏幕」当 App 用 |
 
+### 挂屏页
+平板常亮挂着用的 `/home`：只有首页上的东西，没有导航和设置，右上角留空给内嵌它的看板放关闭按钮。
+
+![挂屏页](docs/kiosk.png)
+
 ## 🚀 快速开始
 需要：Linux + systemd，和米家设备在同一个局域网里（要能访问设备的 UDP 54321 端口）。Python 不用自己装：`install.sh` 用 [uv](https://github.com/astral-sh/uv) 装一份独立的 Python 3.12（没有 uv 会先自动装上）。
 
@@ -35,8 +49,6 @@ git clone https://github.com/Gosoki/mihome-web.git
 cd mihome-web
 sudo ./install.sh
 ```
-想先看看长什么样：`python tests/demo.py`，不用登录，也不碰真设备。
-
 装好后浏览器打开脚本最后打印的地址（默认端口 12347），用米家 App 扫码登录即可。
 
 | 操作 | 命令 |
@@ -56,6 +68,7 @@ python3 -m venv .venv
 cp config.example.toml config.toml
 .venv/bin/python server.py                      # Windows：.venv\Scripts\python server.py
 ```
+只想先看看长什么样：装好依赖后把最后一行换成 `python tests/demo.py`，打开 http://127.0.0.1:12399 ，不用登录，也不碰真设备。
 
 ## 🤖 给 AI 智能体的安装指令
 ```bash

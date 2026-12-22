@@ -466,10 +466,10 @@ function charts(d, body) {
   body.append(seg([[24, "24 小时"], [168, "7 天"], [720, "30 天"]], 24, h => { load(h); }), box); load(24);
 }
 function chart(box, title, pts, unit, color, hours, dec, now) {
-  const W = 540, H = 150, L = 34, B = 20, t1 = Date.now() / 1000, t0 = Math.max(t1 - hours * 3600, pts[0][0] - 60), vs = pts.flatMap(p => [p[2], p[3]]);
+  const W = Math.max(box.clientWidth, 280), H = 150, L = 34, B = 20, t1 = Date.now() / 1000, t0 = Math.max(t1 - hours * 3600, pts[0][0] - 60), vs = pts.flatMap(p => [p[2], p[3]]);
   let lo = Math.min(...vs), hi = Math.max(...vs); const step = [1, 2, 5, 10, 20].find(s => (hi - lo) / s <= 4) || 25; lo = Math.floor(lo / step) * step; hi = Math.max(Math.ceil(hi / step) * step, lo + step);
   const x = t => L + (t - t0) / (t1 - t0) * (W - L - 6), y = v => 8 + (hi - v) / (hi - lo) * (H - B - 8), P = (i, a) => a.map((p, n) => `${n ? "L" : "M"}${x(p[0]).toFixed(1)} ${y(p[i]).toFixed(1)}`).join("");
-  const span = t1 - t0, tick = [3600, 7200, 14400, 21600, 86400, 172800, 432000].find(s => span / s <= 6) || 604800, tz = new Date().getTimezoneOffset() * 60, marks = [];
+  const span = t1 - t0, tick = [3600, 7200, 14400, 21600, 86400, 172800, 432000].find(s => span / s <= Math.max(W / 90, 3)) || 604800, tz = new Date().getTimezoneOffset() * 60, marks = [];
   for (let t = Math.ceil((t0 - tz) / tick) * tick + tz; t < t1; t += tick) marks.push(t);
   const day = t => { const z = new Date(t * 1000); return `${z.getMonth() + 1}/${z.getDate()}`; }, hm = t => new Date(t * 1000).toTimeString().slice(0, 5); let g = "";
   for (let v = lo; v <= hi + 1e-6; v += step) g += `<line class="gridline" x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
