@@ -37,10 +37,10 @@ if [ "$UNINSTALL" = 1 ]; then
   fi
   if [ "$PURGE" = 1 ]; then
     rm -rf .venv auth data spec-cache config.toml
-    echo "已删除 .venv、auth/（米家登录凭据）、data/（网页设置）、spec-cache/、config.toml"
+    echo "已删除 .venv、auth/（米家登录凭据）、data/（网页设置、温湿度历史）、spec-cache/、config.toml"
     echo "项目代码还在 $DIR，不需要了可以直接删除这个目录"
   else
-    echo "保留了 auth/（米家登录凭据）、data/（网页设置）、config.toml 和 .venv"
+    echo "保留了 auth/（米家登录凭据）、data/（网页设置、温湿度历史）、config.toml 和 .venv"
     echo "要一起删掉：sudo ./install.sh --uninstall --purge"
   fi
   exit 0
@@ -92,7 +92,7 @@ uv pip install -q -r requirements.txt
 echo "[2/4] 准备配置"
 [ -f config.toml ] || cp config.example.toml config.toml
 mkdir -p auth data
-chmod 700 auth
+chmod 700 auth data
 
 echo "[3/4] 写入 systemd 服务 $UNIT"
 cat > "$UNIT" <<EOF
@@ -106,7 +106,17 @@ WorkingDirectory=$DIR
 ExecStart=$DIR/.venv/bin/python server.py
 Environment=PYTHONUNBUFFERED=1
 Restart=always
-RestartSec=10
+RestartSec=5
+# 只需要写自己的目录、连内网设备和小米云，别的都不给
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=$DIR
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target
@@ -116,14 +126,16 @@ systemctl enable -q "$NAME"
 
 echo "[4/4] 启动服务"
 systemctl restart "$NAME"
-sleep 3
-if ! systemctl is-active --quiet "$NAME"; then
-  echo "启动失败，最近的日志："
+PORT=$(sed -n 's/^port *= *\([0-9][0-9]*\).*/\1/p' config.toml)
+# is-active 不够：崩溃重启的间隙里也会短暂显示 active。真去请求一次接口
+health() { .venv/bin/python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:${PORT:-12347}/api/health', timeout=3)" 2>/dev/null; }
+for _ in $(seq 20); do health && break; sleep 1; done
+if ! health; then
+  echo "启动失败（端口 ${PORT:-12347} 没有应答），最近的日志："
   journalctl -u "$NAME" -n 20 --no-pager
   exit 1
 fi
 
-PORT=$(sed -n 's/^port *= *\([0-9][0-9]*\).*/\1/p' config.toml)
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo
 echo "已启动：http://${IP:-<这台机器的IP>}:${PORT:-12347}"
